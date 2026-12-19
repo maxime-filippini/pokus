@@ -11,7 +11,7 @@
     "test:python": "uv run --directory python --locked pytest",
     "typecheck": "tsc -p tsconfig.json && tsc -p apps/web/tsconfig.json && tsc -p infra/tsconfig.json",
     "lint": "oxlint && node scripts/check-boundaries.ts && pnpm lint:python",
-    "lint:python": "uv run --directory python --locked ruff format --check && uv run --directory python --locked ruff check",
+    "lint:python": "uv run --directory python --locked ruff format --check && uv run --directory python --locked ruff check && uv run --directory python --locked ty check",
     "format": "oxfmt --write . && uv run --directory python --locked ruff format",
     "check": "oxfmt --check . && pnpm lint && pnpm typecheck && pnpm test && pnpm test:python && pnpm test:integration"
   },

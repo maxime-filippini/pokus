@@ -9,7 +9,7 @@ Anankai's baseline starts a product headless, with one MCP endpoint, and covers 
 ## Decision
 
 - The first interface is the `effect/ui` web app in `apps/web`, served as static assets by the same Worker that serves `apps/server` under `/api`. The README commissions it, which satisfies Anankai's rule that a web interface needs to be commissioned. No MCP endpoint until a caller outside the browser needs one.
-- The helper library lives in `python/` as one uv project with its own lockfile, outside the pnpm workspace. The root `pnpm lint`, `pnpm format`, `pnpm test:python` and `pnpm check` scripts run Ruff and pytest there, so one command still checks the whole repository. `exclude-newer = "1 day"` mirrors pnpm's minimum release age.
+- The helper library lives in `python/` as one uv project with its own lockfile, outside the pnpm workspace. The root `pnpm lint`, `pnpm format`, `pnpm test:python` and `pnpm check` scripts run Ruff, ty and pytest there, so one command still checks the whole repository. `exclude-newer = "1 day"` mirrors pnpm's minimum release age.
 
 An MCP endpoint alongside the web app was rejected: nothing would call it, and it would add an authenticated surface to maintain.
 
