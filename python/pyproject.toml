@@ -1,0 +1,27 @@
+[project]
+name = "pokus"
+version = "0.0.0"
+description = "Helper library that pokus nodes import as `pk`."
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = []
+
+[dependency-groups]
+dev = ["pytest==9.2.0", "ruff==0.17.8"]
+
+[build-system]
+requires = ["uv_build>=0.12.3,<0.13"]
+build-backend = "uv_build"
+
+[tool.uv]
+# Mirrors pnpm's default minimum release age: skip anything published in the last day.
+exclude-newer = "1 day"
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
