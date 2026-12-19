@@ -1,0 +1,30 @@
+:root {
+  color-scheme: light dark;
+  --surface: light-dark(#ffffff, #16181d);
+  --text: light-dark(#16181d, #e8eaef);
+  --text-muted: light-dark(#5b6170, #9aa1b2);
+  --space: 1rem;
+  font-family: system-ui, sans-serif;
+  background: var(--surface);
+  color: var(--text);
+}
+
+body {
+  margin: 0;
+}
+
+.shell {
+  min-height: 100dvh;
+  padding: var(--space);
+  box-sizing: border-box;
+}
+
+.shell-title {
+  margin: 0 0 calc(var(--space) / 2);
+  font-size: 1.5rem;
+}
+
+.shell-empty {
+  margin: 0;
+  color: var(--text-muted);
+}
