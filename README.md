@@ -27,18 +27,19 @@ Croatian for "experiment". A personal, agent-driven workbench for generating syn
 - **Rendering is the frontend's job:** Python produces the ECharts option as data, and the browser renders it. Export to PNG, SVG and standalone HTML.
 - **Params are workspace-wide and typed:**
 
-  | Type | Config | Control |
-  |---|---|---|
-  | number, int | min, max, step | slider + numeric input |
-  | bool | | toggle |
-  | enum | options | segmented control / select |
-  | string | | text input |
-  | date, date range | min, max | date picker |
-  | seed | | int input + re-roll button |
-  | distribution | allowed families, per-family ranges | family select + sliders + live curve preview |
-  | categorical_weights | labels, weights | editable rows + bar preview |
+  | Type                | Config                              | Control                                      |
+  | ------------------- | ----------------------------------- | -------------------------------------------- |
+  | number, int         | min, max, step                      | slider + numeric input                       |
+  | bool                |                                     | toggle                                       |
+  | enum                | options                             | segmented control / select                   |
+  | string              |                                     | text input                                   |
+  | date, date range    | min, max                            | date picker                                  |
+  | seed                |                                     | int input + re-roll button                   |
+  | distribution        | allowed families, per-family ranges | family select + sliders + live curve preview |
+  | categorical_weights | labels, weights                     | editable rows + bar preview                  |
 
   Both you and the agent can create them.
+
 - **Code:** one uv project with one lockfile, plus a `lib/` package the nodes can import. A `lib/` change makes stale only the nodes whose last run imported that module.
 
 ## Runtime
@@ -49,6 +50,7 @@ Croatian for "experiment". A personal, agent-driven workbench for generating syn
   - an append-only event log of every edit, param change, run, agent tool call and full agent transcript
 
   Undo and redo are appended as new events, so nothing is deleted.
+
 - **Sprite, one per open workspace,** forked from a golden checkpoint that already has Python, uv and a warm uv cache. The Sprite is a disposable cache that holds no secrets.
   - A warm worker service imports the heavy libraries once and starts a clean process for each node run. The DO calls it over the private service URL.
   - Default limits per run: 5-minute timeout, memory cap, 500 MB per dataset. Pinned nodes can raise them.
@@ -117,3 +119,15 @@ Croatian for "experiment". A personal, agent-driven workbench for generating syn
   - Spend limits (now under Policies) return `429` and are estimated from token counts, so bursts can overshoot.
   - The prepaid balance can go negative.
   - Gateway features are free; Unified Billing charges a 5% fee on credits.
+
+## Develop
+
+Use Node.js 24, pnpm 11.23.0 and uv. See [AGENTS.md](AGENTS.md) for the layout and the rules agents follow.
+
+```sh
+pnpm install --frozen-lockfile
+uv sync --directory python --locked
+pnpm check
+```
+
+`pnpm dev` builds the web app and serves it with the server's routes from a local Alchemy Worker. It never reaches Cloudflare. `pnpm dev:web` serves the web app alone, with hot reload.
