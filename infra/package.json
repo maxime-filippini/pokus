@@ -1,0 +1,19 @@
+{
+  "name": "@pokus/infra",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "ALCHEMY_TELEMETRY_DISABLED=1 ALCHEMY_HOME=../.alchemy/home alchemy dev --stage local"
+  },
+  "dependencies": {
+    "@alchemy.run/cloudflare": "catalog:",
+    "@effect/platform-node": "catalog:",
+    "@pokus/server": "workspace:*",
+    "alchemy": "catalog:",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@alchemy.run/test": "catalog:",
+    "@cloudflare/workers-types": "catalog:"
+  }
+}

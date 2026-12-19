@@ -1,0 +1,36 @@
+{
+  "name": "pokus",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "pnpm build && pnpm --filter @pokus/infra dev",
+    "dev:web": "pnpm --filter @pokus/web dev",
+    "build": "pnpm --filter @pokus/web build",
+    "test": "vitest run --project unit --project web",
+    "test:integration": "pnpm build && vitest run --project integration",
+    "test:python": "uv run --directory python --locked pytest",
+    "typecheck": "tsc -p tsconfig.json && tsc -p apps/web/tsconfig.json && tsc -p infra/tsconfig.json",
+    "lint": "oxlint && node scripts/check-boundaries.ts && pnpm lint:python",
+    "lint:python": "uv run --directory python --locked ruff format --check && uv run --directory python --locked ruff check",
+    "format": "oxfmt --write . && uv run --directory python --locked ruff format",
+    "check": "oxfmt --check . && pnpm lint && pnpm typecheck && pnpm test && pnpm test:python && pnpm test:integration"
+  },
+  "dependencies": {
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/platform-node-shared": "catalog:",
+    "@effect/vitest": "catalog:",
+    "@types/node": "catalog:",
+    "anankai": "github:maxime-filippini/anankai#bd6d4e66520ffb07bc8971ba9d7e1b35e5c26358",
+    "happy-dom": "catalog:",
+    "oxfmt": "catalog:",
+    "oxlint": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  },
+  "engines": {
+    "node": "24.x"
+  },
+  "packageManager": "pnpm@11.23.0"
+}
