@@ -2,9 +2,9 @@
 
 Pokus is a personal workbench where its single owner and an agent generate synthetic tabular data, transform it and chart it. [README.md](README.md) is the product design.
 
-## Load the baseline
+## Follow Anankai
 
-Reviewed Anankai commit `bd6d4e66520ffb07bc8971ba9d7e1b35e5c26358`. Read [Anankai's agent guide](https://github.com/maxime-filippini/anankai/blob/bd6d4e66520ffb07bc8971ba9d7e1b35e5c26358/AGENTS.md) at that revision, or a local checkout verified to be at it, and follow its task pointers. No product policy repository applies. Resolve conflicting standards before changing the affected boundary. If the baseline is unavailable, inspect locally and explain what remains unverified.
+Sessions normally start in the Anankai checkout at `~/dev/anankai`, where its skills load. A session started here first reads [Anankai's agent guide](https://github.com/maxime-filippini/anankai/blob/main/AGENTS.md) from `main` and follows its task pointers. Only the lint rules are pinned, in `package.json`. Update them through Anankai's upgrade workflow. No product policy repository applies. Resolve conflicting standards before changing the affected boundary. If Anankai is unavailable, inspect locally and explain what remains unverified.
 
 Use only synthetic data and local checks by default. Keep production credentials and records out of this session. Require specific approval for live data, deployments, destructive actions, new permissions and recurring costs. Never trust a tool's requested identity. No employer data or code ever enters this repository.
 
