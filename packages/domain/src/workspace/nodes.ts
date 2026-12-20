@@ -17,7 +17,7 @@ export const Revision = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)).pipe(
 );
 export type Revision = typeof Revision.Type;
 
-/** A node's saved Python source. Unsaved drafts stay in the browser and never reach here. */
+/** Saved Python source, of a node or a lib module. Unsaved drafts stay in the browser. */
 export const NodeCode = Schema.Struct({
   revision: Revision,
   source: Schema.String.check(Schema.isMaxLength(262_144)),
@@ -121,6 +121,12 @@ export const saveCode = (
   });
 };
 
+/** Earlier source as the next revision, or the current code when the source is the same. */
+export const restoreCode = (current: NodeCode, earlier: NodeCode): NodeCode =>
+  earlier.source === current.source
+    ? current
+    : { revision: Revision.make(current.revision + 1), source: earlier.source };
+
 /**
  * Puts a node back to an earlier value, for undo and revert. Restored code becomes the next
  * revision rather than its old one, so revisions only grow and a draft of the code being
@@ -128,10 +134,7 @@ export const saveCode = (
  */
 export const restoreNode = (current: Node, earlier: Node): Node => ({
   ...earlier,
-  code:
-    earlier.code.source === current.code.source
-      ? current.code
-      : { revision: Revision.make(current.code.revision + 1), source: earlier.code.source },
+  code: restoreCode(current.code, earlier.code),
 });
 
 /** Replaces the datasets a node may read, within its kind's rule. */

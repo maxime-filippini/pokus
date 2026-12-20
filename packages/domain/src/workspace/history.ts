@@ -1,5 +1,7 @@
-import { Array, DateTime, Match, Option, Result, Schema } from "effect";
-import { NodeKey, NodeName, ParamKey, ParamName, TurnId } from "./names.ts";
+import { Array, DateTime, Equivalence, Match, Option, Result, Schema } from "effect";
+import { Dependencies } from "./dependencies.ts";
+import { LibModule, restoreLibModule } from "./lib.ts";
+import { LibModulePath, NodeKey, NodeName, ParamKey, ParamName, TurnId } from "./names.ts";
 import { Node, restoreNode } from "./nodes.ts";
 import { Param } from "./params.ts";
 
@@ -10,6 +12,8 @@ import { Param } from "./params.ts";
 export interface Contents {
   readonly nodes: ReadonlyMap<NodeKey, Node>;
   readonly params: ReadonlyMap<ParamKey, Param>;
+  readonly lib: ReadonlyMap<LibModulePath, LibModule>;
+  readonly dependencies: Dependencies;
 }
 
 /** An event's place in the log, counting from 1. */
@@ -18,36 +22,54 @@ export const EventSeq = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)).pipe(
 );
 export type EventSeq = typeof EventSeq.Type;
 
+const existed = <A>(what: string) =>
+  Schema.makeFilter(
+    ({ before, after }: { readonly before: Option.Option<A>; readonly after: Option.Option<A> }) =>
+      Option.isSome(before) || Option.isSome(after) || `a change needs a ${what} before or after`,
+  );
+
 /** A node before and after an event. None means it did not exist. */
 export const NodeChange = Schema.TaggedStruct("node", {
   key: NodeKey,
   before: Schema.Option(Node),
   after: Schema.Option(Node),
-}).check(
-  Schema.makeFilter(
-    ({ before, after }) =>
-      Option.isSome(before) || Option.isSome(after) || "a change needs a node before or after",
-  ),
-);
+}).check(existed<Node>("node"));
 
 /** A param before and after an event. None means it did not exist. */
 export const ParamChange = Schema.TaggedStruct("param", {
   key: ParamKey,
   before: Schema.Option(Param),
   after: Schema.Option(Param),
-}).check(
-  Schema.makeFilter(
-    ({ before, after }) =>
-      Option.isSome(before) || Option.isSome(after) || "a change needs a param before or after",
-  ),
-);
+}).check(existed<Param>("param"));
+
+/** A lib module before and after an event. None means it did not exist. */
+export const LibChange = Schema.TaggedStruct("lib", {
+  path: LibModulePath,
+  before: Schema.Option(LibModule),
+  after: Schema.Option(LibModule),
+}).check(existed<LibModule>("lib module"));
+
+/** The dependencies before and after an event: `pyproject.toml` and the lockfile together. */
+export const DependenciesChange = Schema.TaggedStruct("dependencies", {
+  before: Dependencies,
+  after: Dependencies,
+});
 
 /**
- * One node or param, before and after. Events store both, so the History view can show a
- * diff and undo needs nothing but the event.
+ * One thing, before and after. Events store both, so the History view can show a diff and
+ * undo needs nothing but the event.
  */
-export const Change = Schema.Union([NodeChange, ParamChange]);
+export const Change = Schema.Union([NodeChange, ParamChange, LibChange, DependenciesChange]);
 export type Change = typeof Change.Type;
+
+/** One thing an undo found changed since, by its current name. */
+export const Changed = Schema.Union([
+  Schema.TaggedStruct("node", { name: NodeName }),
+  Schema.TaggedStruct("param", { name: ParamName }),
+  Schema.TaggedStruct("lib", { path: LibModulePath }),
+  Schema.TaggedStruct("dependencies", {}),
+]);
+export type Changed = typeof Changed.Type;
 
 /** Who made an edit. The agent edits within a turn, which undoes as one unit. */
 export const Actor = Schema.Union([
@@ -86,7 +108,7 @@ export const HistoryEvent = Schema.Union([
 ]);
 export type HistoryEvent = typeof HistoryEvent.Type;
 
-/** One undoable unit and its net changes: one per node or param, first before to last after. */
+/** One undoable unit and its net changes: one per thing changed, first before to last after. */
 export interface Step {
   readonly unit: UndoUnit;
   readonly changes: ReadonlyArray<Change>;
@@ -102,10 +124,16 @@ export interface History {
   readonly undone: ReadonlyArray<Step>;
 }
 
-/** A proposed value for one node or param. None deletes it. */
+/** A proposed value for one thing. None deletes it. */
 export type Update =
   | { readonly _tag: "node"; readonly key: NodeKey; readonly after: Option.Option<Node> }
-  | { readonly _tag: "param"; readonly key: ParamKey; readonly after: Option.Option<Param> };
+  | { readonly _tag: "param"; readonly key: ParamKey; readonly after: Option.Option<Param> }
+  | {
+      readonly _tag: "lib";
+      readonly path: LibModulePath;
+      readonly after: Option.Option<LibModule>;
+    }
+  | { readonly _tag: "dependencies"; readonly after: Dependencies };
 
 export interface Edit {
   readonly at: DateTime.Utc;
@@ -132,8 +160,7 @@ export class NothingToRedo extends Schema.TaggedError<NothingToRedo>()("NothingT
  * would silently discard that change. Nothing changed.
  */
 export class ChangedSince extends Schema.TaggedError<ChangedSince>()("ChangedSince", {
-  nodes: Schema.Array(NodeName),
-  params: Schema.Array(ParamName),
+  changed: Schema.NonEmptyArray(Changed),
 }) {}
 
 export class EventNotFound extends Schema.TaggedError<EventNotFound>()("EventNotFound", {
@@ -145,12 +172,27 @@ export class NothingToRevert extends Schema.TaggedError<NothingToRevert>()("Noth
   to: EventSeq,
 }) {}
 
-const sameNode = Option.makeEquivalence(Schema.toEquivalence(Node));
-const sameParam = Option.makeEquivalence(Schema.toEquivalence(Param));
+/** A value before and after, in the shape every kind of change shares. */
+interface Entry<V> {
+  readonly before: Option.Option<V>;
+  readonly after: Option.Option<V>;
+}
 
-const nodeNow = (contents: Contents, key: NodeKey) => Option.fromNullishOr(contents.nodes.get(key));
-const paramNow = (contents: Contents, key: ParamKey) =>
-  Option.fromNullishOr(contents.params.get(key));
+/** How history reads, writes, compares and restores one thing in the contents. */
+interface Target<V> {
+  /** Unique across kinds, to find every change to the same thing. */
+  readonly id: string;
+  readonly get: (contents: Contents) => Option.Option<V>;
+  readonly set: (contents: Contents, value: Option.Option<V>) => Contents;
+  readonly same: Equivalence.Equivalence<Option.Option<V>>;
+  /** An earlier value put back over the current one. */
+  readonly restore: (current: V, earlier: V) => V;
+  readonly changed: (latest: V) => Changed;
+  /** The change for an entry, or none when there is nothing on either side. */
+  readonly change: (entry: Entry<V>) => Option.Option<Change>;
+  /** The entry of a change to this same thing. */
+  readonly entryOf: (change: Change) => Option.Option<Entry<V>>;
+}
 
 const withEntry = <K, V>(
   map: ReadonlyMap<K, V>,
@@ -163,97 +205,181 @@ const withEntry = <K, V>(
   return next;
 };
 
-const apply = (contents: Contents, change: Change): Contents =>
-  change._tag === "node"
-    ? { ...contents, nodes: withEntry(contents.nodes, change.key, change.after) }
-    : { ...contents, params: withEntry(contents.params, change.key, change.after) };
+const either = <V>({ before, after }: Entry<V>) => Option.isSome(before) || Option.isSome(after);
 
-/** The change an update makes to the contents, or none when it changes nothing. */
-const changeOf = (contents: Contents, update: Update): Option.Option<Change> => {
-  if (update._tag === "node") {
-    const before = nodeNow(contents, update.key);
-    return sameNode(before, update.after)
-      ? Option.none()
-      : Option.some({ _tag: "node", key: update.key, before, after: update.after });
+const sameNode = Option.makeEquivalence(Schema.toEquivalence(Node));
+const sameParam = Option.makeEquivalence(Schema.toEquivalence(Param));
+const sameLib = Option.makeEquivalence(Schema.toEquivalence(LibModule));
+const sameDependencies = Option.makeEquivalence(Schema.toEquivalence(Dependencies));
+
+const nodeTarget = (key: NodeKey): Target<Node> => ({
+  id: `node:${key}`,
+  get: (contents) => Option.fromNullishOr(contents.nodes.get(key)),
+  set: (contents, value) => ({ ...contents, nodes: withEntry(contents.nodes, key, value) }),
+  same: sameNode,
+  restore: restoreNode,
+  changed: ({ name }) => ({ _tag: "node", name }),
+  change: (entry) => (either(entry) ? Option.some({ _tag: "node", key, ...entry }) : Option.none()),
+  entryOf: (change) =>
+    change._tag === "node" && change.key === key ? Option.some(change) : Option.none(),
+});
+
+const paramTarget = (key: ParamKey): Target<Param> => ({
+  id: `param:${key}`,
+  get: (contents) => Option.fromNullishOr(contents.params.get(key)),
+  set: (contents, value) => ({ ...contents, params: withEntry(contents.params, key, value) }),
+  same: sameParam,
+  restore: (_current, earlier) => earlier,
+  changed: ({ name }) => ({ _tag: "param", name }),
+  change: (entry) =>
+    either(entry) ? Option.some({ _tag: "param", key, ...entry }) : Option.none(),
+  entryOf: (change) =>
+    change._tag === "param" && change.key === key ? Option.some(change) : Option.none(),
+});
+
+const libTarget = (path: LibModulePath): Target<LibModule> => ({
+  id: `lib:${path}`,
+  get: (contents) => Option.fromNullishOr(contents.lib.get(path)),
+  set: (contents, value) => ({ ...contents, lib: withEntry(contents.lib, path, value) }),
+  same: sameLib,
+  restore: restoreLibModule,
+  changed: () => ({ _tag: "lib", path }),
+  change: (entry) => (either(entry) ? Option.some({ _tag: "lib", path, ...entry }) : Option.none()),
+  entryOf: (change) =>
+    change._tag === "lib" && change.path === path ? Option.some(change) : Option.none(),
+});
+
+/** The dependencies always exist, so neither side of their change is ever none. */
+const dependenciesTarget: Target<Dependencies> = {
+  id: "dependencies",
+  get: (contents) => Option.some(contents.dependencies),
+  set: (contents, value) =>
+    Option.match(value, {
+      onNone: () => contents,
+      onSome: (dependencies) => ({ ...contents, dependencies }),
+    }),
+  same: sameDependencies,
+  restore: (_current, earlier) => earlier,
+  changed: () => ({ _tag: "dependencies" }),
+  change: ({ before, after }) =>
+    Option.map(Option.all({ before, after }), (sides) => ({ _tag: "dependencies", ...sides })),
+  entryOf: (change) =>
+    change._tag === "dependencies"
+      ? Option.some({ before: Option.some(change.before), after: Option.some(change.after) })
+      : Option.none(),
+};
+
+/** Calls `f` with the target a change is about, and the change as an entry. */
+const onChange = <R>(change: Change, f: <V>(target: Target<V>, entry: Entry<V>) => R): R => {
+  switch (change._tag) {
+    case "node":
+      return f(nodeTarget(change.key), change);
+    case "param":
+      return f(paramTarget(change.key), change);
+    case "lib":
+      return f(libTarget(change.path), change);
+    case "dependencies":
+      return f(dependenciesTarget, {
+        before: Option.some(change.before),
+        after: Option.some(change.after),
+      });
   }
-  const before = paramNow(contents, update.key);
-  return sameParam(before, update.after)
-    ? Option.none()
-    : Option.some({ _tag: "param", key: update.key, before, after: update.after });
+};
+
+/** Calls `f` with the target an update is about, and the value it proposes. */
+const onUpdate = <R>(
+  update: Update,
+  f: <V>(target: Target<V>, after: Option.Option<V>) => R,
+): R => {
+  switch (update._tag) {
+    case "node":
+      return f(nodeTarget(update.key), update.after);
+    case "param":
+      return f(paramTarget(update.key), update.after);
+    case "lib":
+      return f(libTarget(update.path), update.after);
+    case "dependencies":
+      return f(dependenciesTarget, Option.some(update.after));
+  }
+};
+
+const apply = (contents: Contents, change: Change): Contents =>
+  onChange(change, (target, { after }) => target.set(contents, after));
+
+/** The change that moves a thing from what it is now to `after`, or none if it already is. */
+const moveTo = <V>(contents: Contents, target: Target<V>, after: Option.Option<V>) => {
+  const before = target.get(contents);
+  return target.same(before, after) ? Option.none() : target.change({ before, after });
 };
 
 /** Applies updates in order, keeping the changes that made a difference. */
 const applyUpdates = (contents: Contents, updates: ReadonlyArray<Update>): ReadonlyArray<Change> =>
   updates.reduce<{ readonly contents: Contents; readonly changes: ReadonlyArray<Change> }>(
     (state, update) =>
-      Option.match(changeOf(state.contents, update), {
-        onNone: () => state,
-        onSome: (change) => ({
-          contents: apply(state.contents, change),
-          changes: [...state.changes, change],
-        }),
-      }),
+      Option.match(
+        onUpdate(update, (target, after) => moveTo(state.contents, target, after)),
+        {
+          onNone: () => state,
+          onSome: (change) => ({
+            contents: apply(state.contents, change),
+            changes: [...state.changes, change],
+          }),
+        },
+      ),
     { contents, changes: [] },
   ).changes;
 
-/** One change per node or param, from its first before to its last after. */
+/** One change per thing, from its first before to its last after, in order of first change. */
 const net = (changes: ReadonlyArray<Change>): ReadonlyArray<Change> => {
-  const merged = new Map<string, Change>();
+  const spans = new Map<string, { readonly first: Change; readonly last: Change }>();
   for (const change of changes) {
-    const first = Option.fromNullishOr(merged.get(change.key));
-    merged.set(
-      change.key,
-      Option.match(first, {
-        onNone: () => change,
-        onSome: (earlier) =>
-          earlier._tag === "node" && change._tag === "node"
-            ? { ...change, before: earlier.before }
-            : earlier._tag === "param" && change._tag === "param"
-              ? { ...change, before: earlier.before }
-              : change,
-      }),
-    );
+    const id = onChange(change, (target) => target.id);
+    const first = Option.match(Option.fromNullishOr(spans.get(id)), {
+      onNone: () => change,
+      onSome: (span) => span.first,
+    });
+    spans.set(id, { first, last: change });
   }
-  return [...merged.values()].filter(
-    (change) => change.before._tag === "Some" || change.after._tag === "Some",
+  return [...spans.values()].flatMap(({ first, last }) =>
+    Option.toArray(
+      onChange(first, (target, { before }) =>
+        Option.flatMap(target.entryOf(last), ({ after }) => target.change({ before, after })),
+      ),
+    ),
   );
 };
 
-/** The update that puts a change's target back to its `before`. Code returns at a new revision. */
-const putBack = (contents: Contents, change: Change): Update =>
-  change._tag === "node"
-    ? {
-        _tag: "node",
-        key: change.key,
-        after: Option.map(change.before, (earlier) =>
-          Option.match(nodeNow(contents, change.key), {
-            onNone: () => earlier,
-            onSome: (current) => restoreNode(current, earlier),
-          }),
-        ),
-      }
-    : { _tag: "param", key: change.key, after: change.before };
+/**
+ * The change that puts a thing back to its `before`, measured against the contents now, or
+ * none if it already is. Code comes back at a new revision.
+ */
+const putBack = (contents: Contents, change: Change): Option.Option<Change> =>
+  onChange(change, (target, { before }) => {
+    const now = target.get(contents);
+    const back = Option.map(before, (earlier) =>
+      Option.match(now, {
+        onNone: () => earlier,
+        onSome: (current) => target.restore(current, earlier),
+      }),
+    );
+    return moveTo(contents, target, back);
+  });
 
-/** The nodes and params a step changed that have changed again since, by their latest name. */
+const putAllBack = (contents: Contents, changes: ReadonlyArray<Change>) =>
+  changes.flatMap((change) => Option.toArray(putBack(contents, change)));
+
+/** What a step changed that has changed again since, by its latest name. */
 const changedSince = (contents: Contents, changes: ReadonlyArray<Change>) => {
-  const nodes = changes.flatMap((change) => {
-    if (change._tag !== "node") return [];
-    const now = nodeNow(contents, change.key);
-    if (sameNode(now, change.after)) return [];
-    return Option.toArray(Option.firstSomeOf([now, change.after, change.before])).map(
-      (each) => each.name,
-    );
-  });
-  const params = changes.flatMap((change) => {
-    if (change._tag !== "param") return [];
-    const now = paramNow(contents, change.key);
-    if (sameParam(now, change.after)) return [];
-    return Option.toArray(Option.firstSomeOf([now, change.after, change.before])).map(
-      (each) => each.name,
-    );
-  });
-  return nodes.length > 0 || params.length > 0
-    ? Option.some(new ChangedSince({ nodes, params }))
+  const changed = changes.flatMap((change) =>
+    onChange(change, (target, { before, after }) => {
+      const now = target.get(contents);
+      return target.same(now, after)
+        ? []
+        : Option.toArray(Option.map(Option.firstSomeOf([now, after, before]), target.changed));
+    }),
+  );
+  return Array.isReadonlyArrayNonEmpty(changed)
+    ? Option.some(new ChangedSince({ changed }))
     : Option.none();
 };
 
@@ -370,17 +496,14 @@ const reverse = (
           seq: nextSeq(history),
           at,
           unit: step.unit,
-          changes: applyUpdates(
-            history.contents,
-            step.changes.map((change) => putBack(history.contents, change)),
-          ),
+          changes: putAllBack(history.contents, step.changes),
         }),
       ),
   });
 
 /**
  * Undoes one unit: by default the latest, but a turn's Undo can reach an earlier one. It is
- * refused when a later change touched the same node or param, rather than overwrite it.
+ * refused when a later change touched the same thing, rather than overwrite it.
  */
 export const undo = (
   history: History,
@@ -406,7 +529,7 @@ export const redo = (
   });
 
 /**
- * Puts every node and param back to how it was just after event `to`. The events after it
+ * Puts everything back to how it was just after event `to`. The events after it
  * stay in the log, and the revert is one step of yours that can itself be undone.
  */
 export const revertTo = (
@@ -416,10 +539,7 @@ export const revertTo = (
 ): Result.Result<Recorded, EventNotFound | NothingToRevert> => {
   if (to > history.events.length) return Result.fail(new EventNotFound({ seq: to }));
   const since = net(history.events.slice(to).flatMap((event) => event.changes));
-  const changes = applyUpdates(
-    history.contents,
-    since.map((change) => putBack(history.contents, change)),
-  );
+  const changes = putAllBack(history.contents, since);
   return Array.isReadonlyArrayNonEmpty(changes)
     ? Result.succeed(record(history, { _tag: "revert", seq: nextSeq(history), at, to, changes }))
     : Result.fail(new NothingToRevert({ to }));

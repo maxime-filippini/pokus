@@ -1,7 +1,10 @@
 import { describe, expect, it } from "@effect/vitest";
 import { DateTime, Option, Result, Schema } from "effect";
 import {
+  ContentHash,
+  createLibModule,
   createNode,
+  LibModulePath,
   emptyHistory,
   EventSeq,
   latestUndoable,
@@ -16,6 +19,7 @@ import {
   TurnId,
   undo,
   type Actor,
+  type Dependencies,
   type History,
   type Node,
   type Recorded,
@@ -62,10 +66,21 @@ const deleteNode = (value: Node): Update => ({
   after: Option.none(),
 });
 
-/** A workspace with `n_rows` at 100 and `orders_gen` at code revision 1. */
+const locked = (digit: string): Dependencies => ({
+  packages: new Map(),
+  pyproject: Schema.decodeUnknownSync(ContentHash)(digit.repeat(64)),
+  lockfile: Schema.decodeUnknownSync(ContentHash)(digit.repeat(64)),
+});
+const stats = Result.getOrThrow(
+  createLibModule(Schema.decodeUnknownSync(LibModulePath)("stats"), "def f(): pass"),
+);
+
+/** A workspace with `n_rows` at 100, `orders_gen` at code revision 1, and no lib modules. */
 const start = emptyHistory({
   nodes: new Map([[node("orders_gen").key, node("orders_gen")]]),
   params: new Map([[param("n_rows", 100).key, param("n_rows", 100)]]),
+  lib: new Map(),
+  dependencies: locked("a"),
 });
 
 const edit = (history: History, actor: Actor, ...updates: Update[]): History =>
@@ -142,7 +157,12 @@ describe("undo and redo", () => {
     );
     const refused = undo(edited, { _tag: "turn", turn: turn("a") }, at);
     expect(Result.getFailure(refused)).toEqual(
-      Option.some(expect.objectContaining({ _tag: "ChangedSince", params: ["n_rows"] })),
+      Option.some(
+        expect.objectContaining({
+          _tag: "ChangedSince",
+          changed: [{ _tag: "param", name: "n_rows" }],
+        }),
+      ),
     );
   });
 
@@ -168,6 +188,17 @@ describe("undo and redo", () => {
     const deleted = edit(start, you, deleteNode(node("orders_gen")));
     const restored = undone(undo(deleted, Option.getOrThrow(latestUndoable(deleted)), at));
     expect(nodeIn(restored, "orders_gen")).toEqual(Option.some(node("orders_gen")));
+  });
+
+  it("undoes a dependency change and a new lib module together", () => {
+    const edited = edit(
+      start,
+      agent("a"),
+      { _tag: "dependencies", after: locked("b") },
+      { _tag: "lib", path: stats.path, after: Option.some(stats) },
+    );
+    const reverted = undone(undo(edited, { _tag: "turn", turn: turn("a") }, at));
+    expect([reverted.contents.dependencies, reverted.contents.lib.size]).toEqual([locked("a"), 0]);
   });
 
   it("gives restored code a new revision", () => {
