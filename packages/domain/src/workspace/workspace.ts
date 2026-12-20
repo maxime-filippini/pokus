@@ -1,0 +1,578 @@
+import { Array, DateTime, Option, Result, Schema } from "effect";
+import {
+  addPackage,
+  Dependencies,
+  DependencyRejected,
+  PackageName,
+  removePackage,
+} from "./dependencies.ts";
+import { checkInputs, InputCycle, removeNode, type DatasetWriters, type Graph } from "./graph.ts";
+import {
+  applyEvent,
+  ChangedSince,
+  emptyHistory,
+  EventNotFound,
+  EventSeq,
+  HistoryEvent,
+  NotUndoable,
+  NothingToRedo,
+  NothingToRevert,
+  recordEdit,
+  redo,
+  revertTo,
+  undo,
+  type Actor,
+  type History,
+  type Recorded,
+  type UndoUnit,
+  type Update,
+} from "./history.ts";
+import { createLibModule, LibCodeChangedSince, LibModuleRejected, saveLibCode } from "./lib.ts";
+import { RunLimits } from "./limits.ts";
+import {
+  DatasetName,
+  LibModulePath,
+  NodeKey,
+  NodeName,
+  ParamKey,
+  ParamName,
+  TurnId,
+} from "./names.ts";
+import {
+  CodeChangedSince,
+  createNode,
+  declareInputs,
+  NodeKind,
+  NodeRejected,
+  RebuildPolicy,
+  renameNode,
+  resetLimits,
+  Revision,
+  saveCode,
+  setLimits,
+  setRebuildPolicy,
+  type Node,
+} from "./nodes.ts";
+import {
+  isWorkspaceSeed,
+  Param,
+  ParamConfig,
+  ParamConfigRejected,
+  ParamSetting,
+  ParamValue,
+  ParamValueRejected,
+  reconfigure,
+  retype,
+  setValue,
+  workspaceSeedName,
+  WorkspaceSeedProtected,
+} from "./params.ts";
+import {
+  addCost,
+  AgentMode,
+  checkYourEdit,
+  completeTurn,
+  EditLocked,
+  failTurn,
+  recordToolCall,
+  startTurn,
+  stopTurn,
+  switchMode,
+  ToolCall,
+  Turn,
+  TurnAlreadyFinished,
+  TurnFailure,
+  TurnInProgress,
+  Usd,
+  type TurnStart,
+} from "./turns.ts";
+
+/** What a workspace starts with: the seed param, the golden image's dependencies, a mode. */
+export const WorkspaceGenesis = Schema.Struct({
+  seed: Param,
+  dependencies: Dependencies,
+  mode: AgentMode,
+}).check(
+  Schema.makeFilter(
+    ({ seed }) =>
+      (isWorkspaceSeed(seed) && seed.setting._tag === "seed") ||
+      `the workspace seed is a seed param named ${workspaceSeedName}`,
+  ),
+);
+export type WorkspaceGenesis = typeof WorkspaceGenesis.Type;
+
+/**
+ * The one aggregate: everything a workspace holds, kept consistent as a whole. Its Durable
+ * Object stores the genesis and the events, and rebuilds this by replaying them.
+ */
+export interface Workspace {
+  /** Nodes, params, lib modules and dependencies, with the edit log and undo. */
+  readonly history: History;
+  readonly writers: DatasetWriters;
+  /** Every turn, oldest first. Only the latest can be running. */
+  readonly turns: ReadonlyArray<Turn>;
+  readonly mode: AgentMode;
+}
+
+/** One entry in the workspace's append-only log. */
+export const WorkspaceEvent = Schema.Union([
+  Schema.TaggedStruct("history", { event: HistoryEvent }),
+  /** A turn as it is after a change: started, costed, a tool call, or ended. */
+  Schema.TaggedStruct("turn", { turn: Turn }),
+  Schema.TaggedStruct("mode", { mode: AgentMode, at: Schema.DateTimeUtc }),
+]);
+export type WorkspaceEvent = typeof WorkspaceEvent.Type;
+
+/** The workspace after a command, and the events to append to its log. */
+export interface Applied {
+  readonly workspace: Workspace;
+  readonly events: ReadonlyArray<WorkspaceEvent>;
+}
+
+const Thing = Schema.Literals(["node", "param", "lib_module"]);
+
+/** The node, param or lib module a command names does not exist. Nothing changed. */
+export class NotFound extends Schema.TaggedError<NotFound>()("NotFound", {
+  what: Thing,
+  id: Schema.String,
+}) {}
+
+/** Another node, param or lib module already has that name. Nothing changed. */
+export class NameTaken extends Schema.TaggedError<NameTaken>()("NameTaken", {
+  what: Thing,
+  name: Schema.String,
+}) {}
+
+/** A generated key was used twice. It is a bug in the caller, never a user's mistake. */
+export class KeyTaken extends Schema.TaggedError<KeyTaken>()("KeyTaken", {
+  key: Schema.String,
+}) {}
+
+/** The agent edited outside its running turn. Nothing changed. */
+export class TurnNotRunning extends Schema.TaggedError<TurnNotRunning>()("TurnNotRunning", {
+  turn: TurnId,
+}) {}
+
+export class TurnNotFound extends Schema.TaggedError<TurnNotFound>()("TurnNotFound", {
+  turn: TurnId,
+}) {}
+
+/** Every edit you or the agent can make, as the UI and the agent's tools send it. */
+export const WorkspaceCommand = Schema.Union([
+  Schema.TaggedStruct("create_node", {
+    key: NodeKey,
+    name: NodeName,
+    kind: NodeKind,
+    inputs: Schema.ReadonlySet(DatasetName),
+    source: Schema.String,
+  }),
+  Schema.TaggedStruct("rename_node", { node: NodeKey, name: NodeName }),
+  Schema.TaggedStruct("save_code", {
+    node: NodeKey,
+    edit: Schema.Struct({ baseRevision: Revision, source: Schema.String }),
+  }),
+  Schema.TaggedStruct("declare_inputs", { node: NodeKey, inputs: Schema.ReadonlySet(DatasetName) }),
+  Schema.TaggedStruct("set_rebuild", { node: NodeKey, rebuild: RebuildPolicy }),
+  /** None returns the node to the default limits. */
+  Schema.TaggedStruct("set_limits", { node: NodeKey, limits: Schema.Option(RunLimits) }),
+  Schema.TaggedStruct("delete_node", { node: NodeKey }),
+  Schema.TaggedStruct("create_param", { key: ParamKey, name: ParamName, setting: ParamSetting }),
+  Schema.TaggedStruct("rename_param", { param: ParamKey, name: ParamName }),
+  Schema.TaggedStruct("set_param", { param: ParamKey, value: ParamValue }),
+  Schema.TaggedStruct("reconfigure_param", { param: ParamKey, config: ParamConfig }),
+  Schema.TaggedStruct("retype_param", { param: ParamKey, setting: ParamSetting }),
+  Schema.TaggedStruct("delete_param", { param: ParamKey }),
+  Schema.TaggedStruct("create_lib", { path: LibModulePath, source: Schema.String }),
+  Schema.TaggedStruct("save_lib", {
+    path: LibModulePath,
+    edit: Schema.Struct({ baseRevision: Revision, source: Schema.String }),
+  }),
+  Schema.TaggedStruct("delete_lib", { path: LibModulePath }),
+  /** `resolved` is what uv produced on the Sprite for this operation. */
+  Schema.TaggedStruct("add_package", { package: PackageName, resolved: Dependencies }),
+  Schema.TaggedStruct("remove_package", { package: PackageName, resolved: Dependencies }),
+]);
+export type WorkspaceCommand = typeof WorkspaceCommand.Type;
+
+/** Why an edit was refused. Nothing changed. */
+export type EditRefused =
+  | EditLocked
+  | TurnNotRunning
+  | NotFound
+  | NameTaken
+  | KeyTaken
+  | NodeRejected
+  | CodeChangedSince
+  | InputCycle
+  | WorkspaceSeedProtected
+  | ParamValueRejected
+  | ParamConfigRejected
+  | LibModuleRejected
+  | LibCodeChangedSince
+  | DependencyRejected;
+
+export interface EditRequest {
+  readonly actor: Actor;
+  readonly at: DateTime.Utc;
+  readonly command: WorkspaceCommand;
+}
+
+/** A change to a turn, from the agent loop or from you stopping it. */
+export type TurnChange =
+  | { readonly _tag: "cost"; readonly usd: Usd }
+  | { readonly _tag: "tool_call"; readonly call: ToolCall }
+  | { readonly _tag: "complete" }
+  | { readonly _tag: "fail"; readonly reason: TurnFailure }
+  | { readonly _tag: "stop" };
+
+export const createWorkspace = (genesis: WorkspaceGenesis): Workspace => ({
+  history: emptyHistory({
+    nodes: new Map(),
+    params: new Map([[genesis.seed.key, genesis.seed]]),
+    lib: new Map(),
+    dependencies: genesis.dependencies,
+  }),
+  writers: new Map(),
+  turns: [],
+  mode: genesis.mode,
+});
+
+/** The node graph, for queries such as what is upstream or downstream of a node. */
+export const graphOf = (workspace: Workspace): Graph => ({
+  nodes: workspace.history.contents.nodes,
+  writers: workspace.writers,
+});
+
+/** The nodes that read a node's datasets, to list before it is deleted. */
+export const readersOf = (workspace: Workspace, key: NodeKey): ReadonlyArray<NodeKey> =>
+  removeNode(graphOf(workspace), key).readers;
+
+const latestTurn = (workspace: Workspace) => Array.last(workspace.turns);
+
+/** Applies one logged event. It never fails, so replaying the log rebuilds the workspace. */
+export const applyWorkspaceEvent = (workspace: Workspace, event: WorkspaceEvent): Workspace => {
+  switch (event._tag) {
+    case "history": {
+      const history = applyEvent(workspace.history, event.event);
+      return {
+        ...workspace,
+        history,
+        // A node's datasets go with it, and do not come back when it is restored: its next
+        // run, or an earlier run that still matches, writes them again.
+        writers: new Map(
+          [...workspace.writers].filter(([, writer]) => history.contents.nodes.has(writer)),
+        ),
+      };
+    }
+    case "turn": {
+      const { turn } = event;
+      const known = workspace.turns.some((each) => each.id === turn.id);
+      return {
+        ...workspace,
+        turns: known
+          ? workspace.turns.map((each) => (each.id === turn.id ? turn : each))
+          : [...workspace.turns, turn],
+      };
+    }
+    case "mode":
+      return { ...workspace, mode: event.mode };
+  }
+};
+
+/** Rebuilds a workspace from its genesis and log, as its Durable Object does when it wakes. */
+export const replayWorkspace = (
+  genesis: WorkspaceGenesis,
+  events: ReadonlyArray<WorkspaceEvent>,
+): Workspace => events.reduce(applyWorkspaceEvent, createWorkspace(genesis));
+
+const applied = (workspace: Workspace, events: ReadonlyArray<WorkspaceEvent>): Applied => ({
+  workspace: events.reduce(applyWorkspaceEvent, workspace),
+  events,
+});
+
+const fromHistory = (workspace: Workspace, { event }: Recorded): Applied =>
+  applied(workspace, [{ _tag: "history", event }]);
+
+/** Whether this actor may make this edit now. */
+const checkActor = (
+  workspace: Workspace,
+  actor: Actor,
+  scope: "code" | "other",
+): Result.Result<void, EditLocked | TurnNotRunning> => {
+  if (actor._tag === "user") return checkYourEdit(workspace.mode, latestTurn(workspace), scope);
+  return Option.exists(
+    latestTurn(workspace),
+    (turn) => turn.id === actor.turn && turn._tag === "running",
+  )
+    ? Result.void
+    : Result.fail(new TurnNotRunning({ turn: actor.turn }));
+};
+
+const found = <K extends string, V>(map: ReadonlyMap<K, V>, key: K, what: typeof Thing.Type) =>
+  Option.match(Option.fromNullishOr(map.get(key)), {
+    onNone: () => Result.fail(new NotFound({ what, id: key })),
+    onSome: (value) => Result.succeed(value),
+  });
+
+const nameFree = <K, V extends { readonly name: string }>(
+  map: ReadonlyMap<K, V>,
+  name: string,
+  self: Option.Option<K>,
+  what: typeof Thing.Type,
+): Result.Result<void, NameTaken> =>
+  [...map].some(([key, each]) => each.name === name && !Option.contains(self, key))
+    ? Result.fail(new NameTaken({ what, name }))
+    : Result.void;
+
+const keyFree = <K extends string>(map: ReadonlyMap<K, unknown>, key: K) =>
+  map.has(key) ? Result.fail(new KeyTaken({ key })) : Result.void;
+
+const putNode = (node: Node): ReadonlyArray<Update> => [
+  { _tag: "node", key: node.key, after: Option.some(node) },
+];
+const putParam = (param: Param): ReadonlyArray<Update> => [
+  { _tag: "param", key: param.key, after: Option.some(param) },
+];
+
+const decodeParam = Schema.decodeUnknownResult(Param);
+
+/** The updates a command makes, after checking every rule that spans the workspace. */
+const updatesFor = (
+  workspace: Workspace,
+  command: WorkspaceCommand,
+): Result.Result<ReadonlyArray<Update>, EditRefused> => {
+  const { nodes, params, lib, dependencies } = workspace.history.contents;
+  const node = (key: NodeKey) => found(nodes, key, "node");
+  const param = (key: ParamKey) => found(params, key, "param");
+  switch (command._tag) {
+    case "create_node":
+      return Result.gen(function* () {
+        yield* keyFree(nodes, command.key);
+        yield* nameFree(nodes, command.name, Option.none(), "node");
+        const { key, name, kind, inputs, source } = command;
+        const created = yield* createNode({ key, name, kind, inputs, source });
+        yield* checkInputs(graphOf(workspace), created, created.inputs);
+        return putNode(created);
+      });
+    case "rename_node":
+      return Result.gen(function* () {
+        const current = yield* node(command.node);
+        yield* nameFree(nodes, command.name, Option.some(current.key), "node");
+        return putNode(renameNode(current, command.name));
+      });
+    case "save_code":
+      return Result.gen(function* () {
+        return putNode(yield* saveCode(yield* node(command.node), command.edit));
+      });
+    case "declare_inputs":
+      return Result.gen(function* () {
+        const current = yield* node(command.node);
+        yield* checkInputs(graphOf(workspace), current, command.inputs);
+        return putNode(yield* declareInputs(current, command.inputs));
+      });
+    case "set_rebuild":
+      return Result.map(node(command.node), (current) =>
+        putNode(setRebuildPolicy(current, command.rebuild)),
+      );
+    case "set_limits":
+      return Result.gen(function* () {
+        const current = yield* node(command.node);
+        return putNode(
+          Option.isSome(command.limits)
+            ? yield* setLimits(current, command.limits.value)
+            : resetLimits(current),
+        );
+      });
+    case "delete_node":
+      return Result.map(node(command.node), (current): ReadonlyArray<Update> => [
+        { _tag: "node", key: current.key, after: Option.none() },
+      ]);
+    case "create_param":
+      return Result.gen(function* () {
+        yield* keyFree(params, command.key);
+        yield* nameFree(params, command.name, Option.none(), "param");
+        const created = yield* Result.mapError(
+          decodeParam({ key: command.key, name: command.name, setting: command.setting }),
+          (error) => new ParamConfigRejected({ param: command.name, reason: error.message }),
+        );
+        return putParam(created);
+      });
+    case "rename_param":
+      return Result.gen(function* () {
+        const current = yield* param(command.param);
+        if (isWorkspaceSeed(current))
+          return yield* Result.fail(new WorkspaceSeedProtected({ operation: "rename" }));
+        yield* nameFree(params, command.name, Option.some(current.key), "param");
+        return putParam({ ...current, name: command.name });
+      });
+    case "set_param":
+      return Result.gen(function* () {
+        return putParam(yield* setValue(yield* param(command.param), command.value));
+      });
+    case "reconfigure_param":
+      return Result.gen(function* () {
+        const { param: changed } = yield* reconfigure(yield* param(command.param), command.config);
+        return putParam(changed);
+      });
+    case "retype_param":
+      return Result.gen(function* () {
+        return putParam(yield* retype(yield* param(command.param), command.setting));
+      });
+    case "delete_param":
+      return Result.gen(function* () {
+        const current = yield* param(command.param);
+        if (isWorkspaceSeed(current))
+          return yield* Result.fail(new WorkspaceSeedProtected({ operation: "delete" }));
+        const update: Update = { _tag: "param", key: current.key, after: Option.none() };
+        return [update];
+      });
+    case "create_lib":
+      return Result.gen(function* () {
+        if (lib.has(command.path))
+          return yield* Result.fail(new NameTaken({ what: "lib_module", name: command.path }));
+        const created = yield* createLibModule(command.path, command.source);
+        const update: Update = { _tag: "lib", path: created.path, after: Option.some(created) };
+        return [update];
+      });
+    case "save_lib":
+      return Result.gen(function* () {
+        const saved = yield* saveLibCode(
+          yield* found(lib, command.path, "lib_module"),
+          command.edit,
+        );
+        const update: Update = { _tag: "lib", path: saved.path, after: Option.some(saved) };
+        return [update];
+      });
+    case "delete_lib":
+      return Result.map(
+        found(lib, command.path, "lib_module"),
+        (current): ReadonlyArray<Update> => [
+          { _tag: "lib", path: current.path, after: Option.none() },
+        ],
+      );
+    case "add_package":
+      return Result.map(
+        addPackage(dependencies, command.package, command.resolved),
+        (after): ReadonlyArray<Update> => [{ _tag: "dependencies", after }],
+      );
+    case "remove_package":
+      return Result.map(
+        removePackage(dependencies, command.package, command.resolved),
+        (after): ReadonlyArray<Update> => [{ _tag: "dependencies", after }],
+      );
+  }
+};
+
+/**
+ * Makes one edit, by you or by the agent within its running turn. An edit that changes
+ * nothing succeeds with no events.
+ */
+export const editWorkspace = (
+  workspace: Workspace,
+  { actor, at, command }: EditRequest,
+): Result.Result<Applied, EditRefused> =>
+  Result.gen(function* () {
+    const scope = command._tag === "save_code" || command._tag === "save_lib" ? "code" : "other";
+    yield* checkActor(workspace, actor, scope);
+    const updates = yield* updatesFor(workspace, command);
+    return Option.match(recordEdit(workspace.history, { at, actor, updates }), {
+      onNone: () => ({ workspace, events: [] }),
+      onSome: (recorded) => fromHistory(workspace, recorded),
+    });
+  });
+
+/** Undo, redo and revert are yours, and wait for a running turn to end. */
+const notDuringTurn = (workspace: Workspace): Result.Result<void, EditLocked> =>
+  Option.exists(latestTurn(workspace), (turn) => turn._tag === "running")
+    ? Result.fail(new EditLocked({ reason: "turn_running" }))
+    : Result.void;
+
+/** Undoes one of your edits, or one agent turn, including in Agent mode. */
+export const undoWorkspace = (
+  workspace: Workspace,
+  unit: UndoUnit,
+  at: DateTime.Utc,
+): Result.Result<Applied, EditLocked | NotUndoable | ChangedSince> =>
+  Result.gen(function* () {
+    yield* notDuringTurn(workspace);
+    return fromHistory(workspace, yield* undo(workspace.history, unit, at));
+  });
+
+export const redoWorkspace = (
+  workspace: Workspace,
+  at: DateTime.Utc,
+): Result.Result<Applied, EditLocked | NothingToRedo | ChangedSince> =>
+  Result.gen(function* () {
+    yield* notDuringTurn(workspace);
+    return fromHistory(workspace, yield* redo(workspace.history, at));
+  });
+
+/** "Revert to here" from the History view. */
+export const revertWorkspace = (
+  workspace: Workspace,
+  to: EventSeq,
+  at: DateTime.Utc,
+): Result.Result<Applied, EditLocked | EventNotFound | NothingToRevert> =>
+  Result.gen(function* () {
+    yield* notDuringTurn(workspace);
+    return fromHistory(workspace, yield* revertTo(workspace.history, to, at));
+  });
+
+/** Starts an agent turn, from the chat or from ⌘K. */
+export const startWorkspaceTurn = (
+  workspace: Workspace,
+  start: TurnStart,
+): Result.Result<Applied, TurnInProgress> =>
+  Result.map(startTurn(latestTurn(workspace), start), (turn) =>
+    applied(workspace, [{ _tag: "turn", turn }]),
+  );
+
+/** Records a change to a turn: a cost, a tool call, or its end. */
+export const changeTurn = (
+  workspace: Workspace,
+  id: TurnId,
+  change: TurnChange,
+  at: DateTime.Utc,
+): Result.Result<Applied, TurnNotFound | TurnAlreadyFinished> =>
+  Result.gen(function* () {
+    const turn = yield* Option.match(
+      Array.findFirst(workspace.turns, (each) => each.id === id),
+      {
+        onNone: () => Result.fail(new TurnNotFound({ turn: id })),
+        onSome: (each) => Result.succeed(each),
+      },
+    );
+    const changed: Turn = yield* turnAfter(turn, change, at);
+    return applied(workspace, [{ _tag: "turn", turn: changed }]);
+  });
+
+const turnAfter = (
+  turn: Turn,
+  change: TurnChange,
+  at: DateTime.Utc,
+): Result.Result<Turn, TurnAlreadyFinished> => {
+  switch (change._tag) {
+    case "cost":
+      return Result.succeed(addCost(turn, change.usd));
+    case "tool_call":
+      return recordToolCall(turn, change.call);
+    case "complete":
+      return completeTurn(turn, at);
+    case "fail":
+      return failTurn(turn, change.reason, at);
+    case "stop":
+      return stopTurn(turn, at);
+  }
+};
+
+/** Switches between Agent and Manual mode, between turns. */
+export const setMode = (
+  workspace: Workspace,
+  mode: AgentMode,
+  at: DateTime.Utc,
+): Result.Result<Applied, TurnInProgress> =>
+  Result.map(switchMode(mode, latestTurn(workspace)), (next) =>
+    next === workspace.mode
+      ? { workspace, events: [] }
+      : applied(workspace, [{ _tag: "mode", mode: next, at }]),
+  );

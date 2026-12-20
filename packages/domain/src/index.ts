@@ -11,3 +11,4 @@ export * from "./workspace/nodes.ts";
 export * from "./workspace/params.ts";
 export * from "./workspace/runs.ts";
 export * from "./workspace/turns.ts";
+export * from "./workspace/workspace.ts";
