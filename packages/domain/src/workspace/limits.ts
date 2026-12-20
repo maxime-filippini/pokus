@@ -27,24 +27,26 @@ export const RunLimits = Schema.Struct({
   timeout: Schema.Duration,
   memory: ByteCount,
   datasetSize: ByteCount,
-}).check(
-  Schema.makeFilter(
-    ({ timeout }) =>
-      (Duration.isGreaterThan(timeout, Duration.zero) &&
-        Duration.isLessThanOrEqualTo(timeout, runLimitCeilings.timeout)) ||
-      "the timeout must be above 0 and at most 60 minutes",
-  ),
-  Schema.makeFilter(
-    ({ memory }) =>
-      (memory > 0 && memory <= runLimitCeilings.memory) ||
-      "memory must be above 0 and at most 8 GiB",
-  ),
-  Schema.makeFilter(
-    ({ datasetSize }) =>
-      (datasetSize > 0 && datasetSize <= runLimitCeilings.datasetSize) ||
-      "the dataset size must be above 0 and at most 5 GB",
-  ),
-);
+})
+  .check(
+    Schema.makeFilter(
+      ({ timeout }) =>
+        (Duration.isGreaterThan(timeout, Duration.zero) &&
+          Duration.isLessThanOrEqualTo(timeout, runLimitCeilings.timeout)) ||
+        "the timeout must be above 0 and at most 60 minutes",
+    ),
+    Schema.makeFilter(
+      ({ memory }) =>
+        (memory > 0 && memory <= runLimitCeilings.memory) ||
+        "memory must be above 0 and at most 8 GiB",
+    ),
+    Schema.makeFilter(
+      ({ datasetSize }) =>
+        (datasetSize > 0 && datasetSize <= runLimitCeilings.datasetSize) ||
+        "the dataset size must be above 0 and at most 5 GB",
+    ),
+  )
+  .annotate({ identifier: "RunLimits" });
 export type RunLimits = typeof RunLimits.Type;
 
 /** The limits of every node that has not raised its own. */

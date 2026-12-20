@@ -36,7 +36,7 @@ export const StaleReason = Schema.Union([
   Schema.TaggedStruct("lib_changed", { module: LibModulePath }),
   /** Its limits changed after its latest run was stopped by one. */
   Schema.TaggedStruct("limits_changed", {}),
-]);
+]).annotate({ identifier: "StaleReason" });
 export type StaleReason = typeof StaleReason.Type;
 
 /**
@@ -48,7 +48,7 @@ export const Freshness = Schema.Union([
   Schema.TaggedStruct("never_run", {}),
   Schema.TaggedStruct("fresh", {}),
   Schema.TaggedStruct("stale", { reasons: Schema.NonEmptyArray(StaleReason) }),
-]);
+]).annotate({ identifier: "Freshness" });
 export type Freshness = typeof Freshness.Type;
 
 const sameValue = Schema.toEquivalence(ParamSettingValue);
@@ -184,7 +184,7 @@ export const ChartPayloadStatus = Schema.Union([
     columns: Schema.NonEmptyArray(ColumnName),
   }),
   Schema.TaggedStruct("dataset_missing", { dataset: DatasetName }),
-]);
+]).annotate({ identifier: "ChartPayloadStatus" });
 export type ChartPayloadStatus = typeof ChartPayloadStatus.Type;
 
 /** A chart shows a dataset that no longer exists, so it has no payload to project. */

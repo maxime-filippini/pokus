@@ -27,7 +27,7 @@ export const Dependencies = Schema.Struct({
   packages: Schema.ReadonlyMap(PackageName, PackageVersion),
   pyproject: ContentHash,
   lockfile: ContentHash,
-});
+}).annotate({ identifier: "Dependencies" });
 export type Dependencies = typeof Dependencies.Type;
 
 /** What uv resolved doesn't match the operation that asked for it. Nothing changed. */

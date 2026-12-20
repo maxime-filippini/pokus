@@ -14,7 +14,7 @@ export type AgentMode = typeof AgentMode.Type;
 export const TurnOrigin = Schema.Union([
   Schema.TaggedStruct("chat", {}),
   Schema.TaggedStruct("inline", { node: NodeKey }),
-]);
+]).annotate({ identifier: "TurnOrigin" });
 export type TurnOrigin = typeof TurnOrigin.Type;
 
 /**
@@ -51,7 +51,7 @@ export const ToolCall = Schema.Struct({
   tool: AgentTool,
   at: Schema.DateTimeUtc,
   refused: Schema.Option(ErrorMessage),
-});
+}).annotate({ identifier: "ToolCall" });
 export type ToolCall = typeof ToolCall.Type;
 
 /** How many of a turn's runs may fail before the turn gives up. */
@@ -93,18 +93,20 @@ const turnFields = {
 };
 
 /** A turn the agent is working on. Your edits are locked until it ends. */
-export const RunningTurn = Schema.TaggedStruct("running", turnFields);
+export const RunningTurn = Schema.TaggedStruct("running", turnFields).annotate({
+  identifier: "RunningTurn",
+});
 export type RunningTurn = typeof RunningTurn.Type;
 
 export const FinishedTurn = Schema.TaggedStruct("finished", {
   ...turnFields,
   finishedAt: Schema.DateTimeUtc,
   end: TurnEnd,
-});
+}).annotate({ identifier: "FinishedTurn" });
 export type FinishedTurn = typeof FinishedTurn.Type;
 
 /** One request to the agent, and everything it did to answer it. */
-export const Turn = Schema.Union([RunningTurn, FinishedTurn]);
+export const Turn = Schema.Union([RunningTurn, FinishedTurn]).annotate({ identifier: "Turn" });
 export type Turn = typeof Turn.Type;
 
 /** A turn is running, so a new one or a mode switch must wait. Nothing changed. */

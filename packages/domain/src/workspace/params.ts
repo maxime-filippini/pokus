@@ -165,11 +165,15 @@ export const ParamSetting = Schema.Union([
   SeedSetting,
   DistributionSetting,
   CategoricalWeightsSetting,
-]);
+]).annotate({ identifier: "ParamSetting" });
 export type ParamSetting = typeof ParamSetting.Type;
 
 /** A workspace-wide, typed input that scripts read by name with `pk.param`. */
-export const Param = Schema.Struct({ key: ParamKey, name: ParamName, setting: ParamSetting });
+export const Param = Schema.Struct({
+  key: ParamKey,
+  name: ParamName,
+  setting: ParamSetting,
+}).annotate({ identifier: "Param" });
 export type Param = typeof Param.Type;
 
 /**
