@@ -1,4 +1,5 @@
 export * from "./registry/registry.ts";
+export * from "./stored.ts";
 export * from "./workspace/dependencies.ts";
 export * from "./workspace/distribution.ts";
 export * from "./workspace/freshness.ts";
