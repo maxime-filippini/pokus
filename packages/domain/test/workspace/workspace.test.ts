@@ -21,7 +21,7 @@ import {
   changeTurn,
   TurnId,
   undoWorkspace,
-  Usd,
+  Microdollars,
   EventSeq,
   type Actor,
   type Dependencies,
@@ -314,7 +314,7 @@ describe("replay", () => {
       changeTurn(
         workspace,
         turnId("a"),
-        { _tag: "cost", usd: Schema.decodeUnknownSync(Usd)(0.02) },
+        { _tag: "cost", amount: Schema.decodeUnknownSync(Microdollars)(20_000) },
         at,
       ),
     );

@@ -17,9 +17,18 @@ export const TurnOrigin = Schema.Union([
 ]);
 export type TurnOrigin = typeof TurnOrigin.Type;
 
-/** An amount in US dollars, as the gateway bills it. */
-export const Usd = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)).pipe(Schema.brand("Usd"));
-export type Usd = typeof Usd.Type;
+/**
+ * An amount in millionths of a US dollar, as a whole number, so costs add up exactly. A
+ * single small request costs a few hundred to a few thousand.
+ */
+export const Microdollars = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)).pipe(
+  Schema.brand("Microdollars"),
+);
+export type Microdollars = typeof Microdollars.Type;
+
+/** A gateway cost in dollars, rounded to the nearest microdollar once, at the boundary. */
+export const fromDollars = (dollars: number) =>
+  Schema.decodeUnknownResult(Microdollars)(Math.round(dollars * 1_000_000));
 
 /** The tools the agent can call. */
 export const AgentTool = Schema.Literals([
@@ -78,7 +87,7 @@ const turnFields = {
   origin: TurnOrigin,
   startedAt: Schema.DateTimeUtc,
   /** What the turn has cost so far. Billing can arrive after it ends. */
-  cost: Usd,
+  cost: Microdollars,
   failedRuns: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   tools: Schema.Array(ToolCall),
 };
@@ -136,16 +145,16 @@ export const startTurn = (
         id: start.id,
         origin: start.origin,
         startedAt: start.at,
-        cost: Usd.make(0),
+        cost: Microdollars.make(0),
         failedRuns: 0,
         tools: [],
       }),
   });
 
 /** Adds the cost of one request. A request in flight when the turn ended still counts. */
-export const addCost = <T extends Turn>(turn: T, cost: Usd): T => ({
+export const addCost = <T extends Turn>(turn: T, cost: Microdollars): T => ({
   ...turn,
-  cost: Usd.make(turn.cost + cost),
+  cost: Microdollars.make(turn.cost + cost),
 });
 
 const whileRunning = <A>(

@@ -12,14 +12,14 @@ import {
   stopTurn,
   switchMode,
   TurnId,
-  Usd,
+  fromDollars,
   type RunningTurn,
   type Turn,
 } from "../../src/index.ts";
 
 const at = (time: string) => DateTime.makeUnsafe(`2026-12-20T${time}Z`);
 const id = Schema.decodeUnknownSync(TurnId)("t_01jfq3w8x2v6k9m4p7r5t0yzab");
-const usd = Schema.decodeUnknownSync(Usd);
+const dollars = (amount: number) => Result.getOrThrow(fromDollars(amount));
 
 const running: RunningTurn = Result.getOrThrow(
   startTurn(Option.none(), { id, origin: { _tag: "chat" }, at: at("10:00:00") }),
@@ -43,9 +43,9 @@ describe("starting a turn", () => {
 
 describe("during a turn", () => {
   it("adds up its cost, even after it ends", () => {
-    const costed = addCost(addCost(running, usd(0.012)), usd(0.003));
-    expect(costed.cost).toBeCloseTo(0.015);
-    expect(addCost(finished, usd(0.001)).cost).toBeCloseTo(0.001);
+    const costed = addCost(addCost(running, dollars(0.012)), dollars(0.003));
+    expect(costed.cost).toBe(15_000);
+    expect(addCost(finished, dollars(0.001)).cost).toBe(1_000);
   });
 
   it("records tool calls, with the reason a refused one was refused", () => {

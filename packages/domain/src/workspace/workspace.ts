@@ -96,7 +96,7 @@ import {
   TurnAlreadyFinished,
   TurnFailure,
   TurnInProgress,
-  Usd,
+  Microdollars,
   type TurnStart,
 } from "./turns.ts";
 
@@ -254,7 +254,7 @@ export interface EditRequest {
 
 /** A change to a turn, from the agent loop or from you stopping it. */
 export type TurnChange =
-  | { readonly _tag: "cost"; readonly usd: Usd }
+  | { readonly _tag: "cost"; readonly amount: Microdollars }
   | { readonly _tag: "tool_call"; readonly call: ToolCall }
   | { readonly _tag: "complete" }
   | { readonly _tag: "fail"; readonly reason: TurnFailure }
@@ -730,7 +730,7 @@ const turnAfter = (
 ): Result.Result<Turn, TurnAlreadyFinished> => {
   switch (change._tag) {
     case "cost":
-      return Result.succeed(addCost(turn, change.usd));
+      return Result.succeed(addCost(turn, change.amount));
     case "tool_call":
       return recordToolCall(turn, change.call);
     case "complete":
