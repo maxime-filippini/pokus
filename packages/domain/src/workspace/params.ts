@@ -173,6 +173,20 @@ export const Param = Schema.Struct({ key: ParamKey, name: ParamName, setting: Pa
 export type Param = typeof Param.Type;
 
 /**
+ * The value of any param, as a script reads it. Runs record the values they read in this
+ * form, so a later change to the param shows up as a different value.
+ */
+export const ParamSettingValue = Schema.Union([
+  Schema.Finite,
+  Schema.Boolean,
+  Schema.String,
+  DateRange,
+  Distribution,
+  CategoricalWeightsSetting.fields.value,
+]);
+export type ParamSettingValue = typeof ParamSettingValue.Type;
+
+/**
  * Any value a control or the agent can propose, before it is checked against a param.
  * The param's own setting decides whether it is allowed.
  */

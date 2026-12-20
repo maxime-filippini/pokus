@@ -57,3 +57,20 @@ export type NodeKey = typeof NodeKey.Type;
  */
 export const ParamKey = generatedKey("p").pipe(Schema.brand("ParamKey"));
 export type ParamKey = typeof ParamKey.Type;
+
+/** One execution of one node's script. History and logs refer to the run by it. */
+export const RunId = generatedKey("r").pipe(Schema.brand("RunId"));
+export type RunId = typeof RunId.Type;
+
+/** One turn of the agent: a prompt and every tool call it made in answer. */
+export const TurnId = generatedKey("t").pipe(Schema.brand("TurnId"));
+export type TurnId = typeof TurnId.Type;
+
+/**
+ * The SHA-256 of some content, in lowercase hex. Datasets, previews, chart options, code and
+ * lib modules are stored and compared by it, so equal content always has the same hash.
+ */
+export const ContentHash = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/)).pipe(
+  Schema.brand("ContentHash"),
+);
+export type ContentHash = typeof ContentHash.Type;

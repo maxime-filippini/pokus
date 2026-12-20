@@ -1,12 +1,15 @@
 import { describe, expect, it } from "@effect/vitest";
 import { Exit, Schema } from "effect";
 import {
+  ContentHash,
   DatasetName,
   LibModulePath,
   NodeKey,
   NodeName,
   ParamKey,
   ParamName,
+  RunId,
+  TurnId,
 } from "../../src/index.ts";
 
 const accepts = (schema: Schema.Decoder<unknown>, value: string) =>
@@ -41,7 +44,10 @@ describe("workspace names", () => {
   it("accepts only generated keys with their own prefix", () => {
     expect(accepts(NodeKey, "n_01jfq3w8x2v6k9m4p7r5t0yzab")).toBe(true);
     expect(accepts(ParamKey, "p_01jfq3w8x2v6k9m4p7r5t0yzab")).toBe(true);
+    expect(accepts(RunId, "r_01jfq3w8x2v6k9m4p7r5t0yzab")).toBe(true);
+    expect(accepts(TurnId, "t_01jfq3w8x2v6k9m4p7r5t0yzab")).toBe(true);
     expect(accepts(ParamKey, "n_01jfq3w8x2v6k9m4p7r5t0yzab")).toBe(false);
+    expect(accepts(RunId, "t_01jfq3w8x2v6k9m4p7r5t0yzab")).toBe(false);
     for (const key of [
       "orders",
       "n_",
@@ -49,5 +55,11 @@ describe("workspace names", () => {
       "x_01jfq3w8x2v6k9m4p7r5t0yzab",
     ])
       expect(accepts(NodeKey, key)).toBe(false);
+  });
+
+  it("accepts content hashes as lowercase sha256 hex", () => {
+    expect(accepts(ContentHash, "a".repeat(64))).toBe(true);
+    for (const hash of ["", "a".repeat(63), "a".repeat(65), "A".repeat(64), "g".repeat(64)])
+      expect(accepts(ContentHash, hash)).toBe(false);
   });
 });
