@@ -27,6 +27,7 @@ import {
   type RunReport,
   type RunningRun,
 } from "../../src/index.ts";
+import { hashOf } from "../support.ts";
 
 const dataset = Schema.decodeUnknownSync(DatasetName);
 const param = Schema.decodeUnknownSync(ParamName);
@@ -46,6 +47,7 @@ const node = (kind: NodeKind, ...inputs: string[]): Node =>
       kind,
       inputs: new Set(inputs.map((name) => dataset(name))),
       source: "pass",
+      hash: hashOf("pass"),
     }),
   );
 
@@ -69,7 +71,6 @@ const start = (subject: Node, workspace = available): RunningRun =>
       node: subject,
       trigger: { _tag: "requested" },
       startedAt: at("12:00:00"),
-      codeHash: hash("d"),
       environment: {
         lockfile: hash("e"),
         runtime: Schema.decodeUnknownSync(RuntimeVersion)("2026.12.1"),
@@ -130,7 +131,7 @@ describe("starting a run", () => {
 
   it("runs the node's current code within its limits, or the defaults", () => {
     const transform = node("transform", "orders");
-    expect(start(transform).manifest.code).toEqual({ revision: 1, hash: hash("d") });
+    expect(start(transform).manifest.code).toEqual({ revision: 1, hash: hashOf("pass") });
     expect(start(transform).manifest.limits).toEqual(defaultRunLimits);
 
     const raised = { ...defaultRunLimits, timeout: Duration.minutes(30) };
@@ -144,7 +145,6 @@ describe("starting a run", () => {
       node: node("transform", "orders", "returns", "customers"),
       trigger: { _tag: "auto" },
       startedAt: at("12:00:00"),
-      codeHash: hash("d"),
       environment: start(node("generator")).manifest.environment,
       available,
     });

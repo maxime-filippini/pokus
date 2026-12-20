@@ -1,5 +1,5 @@
 import { Result, Schema } from "effect";
-import { LibModulePath } from "./names.ts";
+import { ContentHash, LibModulePath } from "./names.ts";
 import { NodeCode, Revision, restoreCode, type CodeEdit } from "./nodes.ts";
 
 /**
@@ -33,8 +33,9 @@ const checkModule = (path: LibModulePath, candidate: typeof LibModule.Encoded) =
 export const createLibModule = (
   path: LibModulePath,
   source: string,
+  hash: ContentHash,
 ): Result.Result<LibModule, LibModuleRejected> =>
-  checkModule(path, { path, code: { revision: 1, source } });
+  checkModule(path, { path, code: { revision: 1, source, hash } });
 
 /**
  * Saves code edited from the current revision as the next one, like a node's code. Source
@@ -55,7 +56,7 @@ export const saveLibCode = (
     );
   return checkModule(module.path, {
     ...module,
-    code: { revision: module.code.revision + 1, source: edit.source },
+    code: { revision: module.code.revision + 1, source: edit.source, hash: edit.hash },
   });
 };
 

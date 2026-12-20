@@ -78,6 +78,7 @@ const ran = ({
       kind,
       inputs: new Set(inputs.map((name) => dataset(name))),
       source: "pass",
+      hash: codeHash,
     }),
   );
   const running = Result.getOrThrow(
@@ -86,7 +87,6 @@ const ran = ({
       node,
       trigger: { _tag: "auto" },
       startedAt: DateTime.makeUnsafe("2026-12-20T12:00:00Z"),
-      codeHash,
       environment,
       available: workspace,
     }),

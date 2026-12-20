@@ -1,6 +1,6 @@
 import { Array, Match, Option, Order, Result, Schema } from "effect";
 import { RunLimits } from "./limits.ts";
-import { DatasetName, NodeKey, NodeName } from "./names.ts";
+import { ContentHash, DatasetName, NodeKey, NodeName } from "./names.ts";
 import { pythonVariable } from "./python.ts";
 
 /**
@@ -21,6 +21,12 @@ export type Revision = typeof Revision.Type;
 export const NodeCode = Schema.Struct({
   revision: Revision,
   source: Schema.String.check(Schema.isMaxLength(262_144)),
+  /**
+   * The SHA-256 of the source, computed by the application when it saves, since hashing is
+   * asynchronous. Runs and freshness compare code by it, so code undone back to the same
+   * text counts as unchanged even at a new revision.
+   */
+  hash: ContentHash,
 });
 export type NodeCode = typeof NodeCode.Type;
 
@@ -76,13 +82,18 @@ export interface NewNode {
   readonly kind: NodeKind;
   readonly inputs: ReadonlySet<DatasetName>;
   readonly source: string;
+  /** The SHA-256 of `source`. */
+  readonly hash: ContentHash;
 }
 
 /** A new node at code revision 1, rebuilding automatically, with the default limits. */
 export const createNode = (node: NewNode): Result.Result<Node, NodeRejected> =>
   checkNode(node.name, {
-    ...node,
-    code: { revision: 1, source: node.source },
+    key: node.key,
+    name: node.name,
+    kind: node.kind,
+    inputs: node.inputs,
+    code: { revision: 1, source: node.source, hash: node.hash },
     rebuild: "auto",
     limits: Option.none(),
   });
@@ -94,6 +105,8 @@ export interface CodeEdit {
   /** The revision the edit started from. */
   readonly baseRevision: Revision;
   readonly source: string;
+  /** The SHA-256 of `source`. */
+  readonly hash: ContentHash;
 }
 
 /**
@@ -117,7 +130,7 @@ export const saveCode = (
     );
   return checkNode(node.name, {
     ...node,
-    code: { revision: node.code.revision + 1, source: edit.source },
+    code: { revision: node.code.revision + 1, source: edit.source, hash: edit.hash },
   });
 };
 
@@ -125,7 +138,7 @@ export const saveCode = (
 export const restoreCode = (current: NodeCode, earlier: NodeCode): NodeCode =>
   earlier.source === current.source
     ? current
-    : { revision: Revision.make(current.revision + 1), source: earlier.source };
+    : { ...earlier, revision: Revision.make(current.revision + 1) };
 
 /**
  * Puts a node back to an earlier value, for undo and revert. Restored code becomes the next

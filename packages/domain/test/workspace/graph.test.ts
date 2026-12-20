@@ -16,6 +16,7 @@ import {
   type Node,
   type NodeKind,
 } from "../../src/index.ts";
+import { hashOf } from "../support.ts";
 
 const dataset = Schema.decodeUnknownSync(DatasetName);
 const datasets = (...names: string[]) => new Set(names.map((name) => dataset(name)));
@@ -33,6 +34,7 @@ const node = (name: string, kind: NodeKind, ...inputs: string[]): Node =>
       kind,
       inputs: datasets(...inputs),
       source: "pass",
+      hash: hashOf("pass"),
     }),
   );
 

@@ -30,6 +30,7 @@ import {
   type WorkspaceEvent,
   type WorkspaceGenesis,
 } from "../../src/index.ts";
+import { hashOf } from "../support.ts";
 
 const at = DateTime.makeUnsafe("2026-12-20T10:00:00Z");
 const hex = (text: string) => Buffer.from(text).toString("hex").padEnd(26, "0").slice(0, 26);
@@ -65,6 +66,7 @@ const createNode = (name: string, kind: "generator" | "transform", ...inputs: st
     kind,
     inputs: new Set(inputs.map((name) => dataset(name))),
     source: "pass",
+    hash: hashOf("pass"),
   }) satisfies WorkspaceCommand;
 
 const createParam = (name: string, value: number) =>
@@ -251,6 +253,7 @@ describe("turns and locks", () => {
           Option.fromNullishOr(agentMode.workspace.history.contents.nodes.get(nodeKey("gen"))),
         ).code.revision,
         source: "x = 1",
+        hash: hashOf("x = 1"),
       },
     };
     expect(refusal(agentMode.workspace, you, save)).toEqual(Option.some("EditLocked"));

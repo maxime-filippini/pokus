@@ -164,7 +164,13 @@ export const RunOutcome = Schema.Union([
     log: RunLog,
   }),
   Schema.TaggedStruct("limit_exceeded", { reads: RunReads, limit: RunLimit, log: RunLog }),
-  Schema.TaggedStruct("cancelled", { reason: Schema.Literals(["superseded", "stopped"]) }),
+  /**
+   * Superseded by a newer change, stopped by you, or lost: its Sprite went away and it never
+   * reported, so the workspace ended it after its timeout.
+   */
+  Schema.TaggedStruct("cancelled", {
+    reason: Schema.Literals(["superseded", "stopped", "lost"]),
+  }),
 ]);
 export type RunOutcome = typeof RunOutcome.Type;
 
@@ -214,8 +220,6 @@ export interface RunStart {
   readonly node: Node;
   readonly trigger: RunTrigger;
   readonly startedAt: DateTime.Utc;
-  /** The hash of the node's current source. */
-  readonly codeHash: ContentHash;
   readonly environment: RunEnvironment;
   /** Every dataset, param and lib module in the workspace now. */
   readonly available: RunReads;
@@ -237,7 +241,7 @@ export const startRun = (start: RunStart): Result.Result<RunningRun, InputsMissi
     trigger: start.trigger,
     startedAt: start.startedAt,
     manifest: {
-      code: { revision: node.code.revision, hash: start.codeHash },
+      code: { revision: node.code.revision, hash: node.code.hash },
       environment: start.environment,
       limits: Option.getOrElse(node.limits, () => defaultRunLimits),
       datasets: new Map([...available.datasets].filter(([name]) => node.inputs.has(name))),
@@ -372,10 +376,10 @@ export const finishRun = (
   return Result.succeed(ended(run, outcome, finishedAt));
 };
 
-/** Ends a run in flight because a newer change superseded it or someone stopped it. */
+/** Ends a run in flight because a newer change superseded it, you stopped it, or it was lost. */
 export const cancelRun = (
   run: Run,
-  reason: "superseded" | "stopped",
+  reason: "superseded" | "stopped" | "lost",
   at: DateTime.Utc,
 ): Result.Result<FinishedRun, RunAlreadyFinished> =>
   run._tag === "finished"

@@ -1,4 +1,4 @@
-import { Array, DateTime, Option, Result, Schema } from "effect";
+import { Array, DateTime, Option, Order, Result, Schema } from "effect";
 import {
   addPackage,
   Dependencies,
@@ -6,7 +6,15 @@ import {
   PackageName,
   removePackage,
 } from "./dependencies.ts";
-import { checkInputs, InputCycle, removeNode, type DatasetWriters, type Graph } from "./graph.ts";
+import {
+  affectedBy,
+  checkInputs,
+  claimDatasets,
+  InputCycle,
+  removeNode,
+  type DatasetWriters,
+  type Graph,
+} from "./graph.ts";
 import {
   applyEvent,
   ChangedSince,
@@ -22,6 +30,7 @@ import {
   revertTo,
   undo,
   type Actor,
+  type Change,
   type History,
   type Recorded,
   type UndoUnit,
@@ -30,14 +39,17 @@ import {
 import { createLibModule, LibCodeChangedSince, LibModuleRejected, saveLibCode } from "./lib.ts";
 import { RunLimits } from "./limits.ts";
 import {
+  ContentHash,
   DatasetName,
   LibModulePath,
   NodeKey,
   NodeName,
   ParamKey,
   ParamName,
+  RunId,
   TurnId,
 } from "./names.ts";
+import { cancelRun, FinishedRun, RunningRun, type RunReads } from "./runs.ts";
 import {
   CodeChangedSince,
   createNode,
@@ -112,6 +124,10 @@ export interface Workspace {
   /** Every turn, oldest first. Only the latest can be running. */
   readonly turns: ReadonlyArray<Turn>;
   readonly mode: AgentMode;
+  /** Each node's finished runs, in the order they finished. A reused run appears again. */
+  readonly runs: ReadonlyMap<NodeKey, ReadonlyArray<FinishedRun>>;
+  /** The run in flight for each node, if any. A new run of a node supersedes its last. */
+  readonly inFlight: ReadonlyMap<NodeKey, RunningRun>;
 }
 
 /** One entry in the workspace's append-only log. */
@@ -120,6 +136,11 @@ export const WorkspaceEvent = Schema.Union([
   /** A turn as it is after a change: started, costed, a tool call, or ended. */
   Schema.TaggedStruct("turn", { turn: Turn }),
   Schema.TaggedStruct("mode", { mode: AgentMode, at: Schema.DateTimeUtc }),
+  Schema.TaggedStruct("run_started", { run: RunningRun }),
+  /** A run ended, however it ended. A succeeded run's datasets become the current ones. */
+  Schema.TaggedStruct("run_finished", { run: FinishedRun }),
+  /** An earlier run that matches the workspace now became the node's latest again. */
+  Schema.TaggedStruct("run_reused", { node: NodeKey, run: RunId, at: Schema.DateTimeUtc }),
 ]);
 export type WorkspaceEvent = typeof WorkspaceEvent.Type;
 
@@ -157,6 +178,13 @@ export class TurnNotFound extends Schema.TaggedError<TurnNotFound>()("TurnNotFou
   turn: TurnId,
 }) {}
 
+/** Saved source with the revision it was edited from; the application adds its hash. */
+const CodeEditSchema = Schema.Struct({
+  baseRevision: Revision,
+  source: Schema.String,
+  hash: ContentHash,
+});
+
 /** Every edit you or the agent can make, as the UI and the agent's tools send it. */
 export const WorkspaceCommand = Schema.Union([
   Schema.TaggedStruct("create_node", {
@@ -165,12 +193,10 @@ export const WorkspaceCommand = Schema.Union([
     kind: NodeKind,
     inputs: Schema.ReadonlySet(DatasetName),
     source: Schema.String,
+    hash: ContentHash,
   }),
   Schema.TaggedStruct("rename_node", { node: NodeKey, name: NodeName }),
-  Schema.TaggedStruct("save_code", {
-    node: NodeKey,
-    edit: Schema.Struct({ baseRevision: Revision, source: Schema.String }),
-  }),
+  Schema.TaggedStruct("save_code", { node: NodeKey, edit: CodeEditSchema }),
   Schema.TaggedStruct("declare_inputs", { node: NodeKey, inputs: Schema.ReadonlySet(DatasetName) }),
   Schema.TaggedStruct("set_rebuild", { node: NodeKey, rebuild: RebuildPolicy }),
   /** None returns the node to the default limits. */
@@ -182,11 +208,12 @@ export const WorkspaceCommand = Schema.Union([
   Schema.TaggedStruct("reconfigure_param", { param: ParamKey, config: ParamConfig }),
   Schema.TaggedStruct("retype_param", { param: ParamKey, setting: ParamSetting }),
   Schema.TaggedStruct("delete_param", { param: ParamKey }),
-  Schema.TaggedStruct("create_lib", { path: LibModulePath, source: Schema.String }),
-  Schema.TaggedStruct("save_lib", {
+  Schema.TaggedStruct("create_lib", {
     path: LibModulePath,
-    edit: Schema.Struct({ baseRevision: Revision, source: Schema.String }),
+    source: Schema.String,
+    hash: ContentHash,
   }),
+  Schema.TaggedStruct("save_lib", { path: LibModulePath, edit: CodeEditSchema }),
   Schema.TaggedStruct("delete_lib", { path: LibModulePath }),
   /** `resolved` is what uv produced on the Sprite for this operation. */
   Schema.TaggedStruct("add_package", { package: PackageName, resolved: Dependencies }),
@@ -235,6 +262,8 @@ export const createWorkspace = (genesis: WorkspaceGenesis): Workspace => ({
   writers: new Map(),
   turns: [],
   mode: genesis.mode,
+  runs: new Map(),
+  inFlight: new Map(),
 });
 
 /** The node graph, for queries such as what is upstream or downstream of a node. */
@@ -247,22 +276,77 @@ export const graphOf = (workspace: Workspace): Graph => ({
 export const readersOf = (workspace: Workspace, key: NodeKey): ReadonlyArray<NodeKey> =>
   removeNode(graphOf(workspace), key).readers;
 
-const latestTurn = (workspace: Workspace) => Array.last(workspace.turns);
+/** The workspace's latest turn, the only one that can be running. */
+export const latestTurn = (workspace: Workspace) => Array.last(workspace.turns);
+
+/** A node's finished runs, oldest first. */
+export const runsOf = (workspace: Workspace, key: NodeKey): ReadonlyArray<FinishedRun> =>
+  workspace.runs.get(key) ?? [];
+
+/** A node's latest successful run: its outputs are the node's current ones. */
+export const latestSucceeded = (runs: ReadonlyArray<FinishedRun>) =>
+  Array.findLast(runs, (run) => run.outcome._tag === "succeeded");
+
+/** What a node's latest settled run read, which predicts what its next run will read. */
+const latestReads = (runs: ReadonlyArray<FinishedRun>): Option.Option<RunReads> =>
+  Array.findLast(runs, (run) =>
+    run.outcome._tag === "cancelled" ? Option.none() : Option.some(run.outcome.reads),
+  );
+
+/** The datasets a run wrote, if it succeeded writing datasets. */
+export const writtenBy = (run: FinishedRun): ReadonlySet<DatasetName> =>
+  run.outcome._tag === "succeeded" && run.outcome.output._tag === "datasets"
+    ? new Set(run.outcome.output.written.keys())
+    : new Set();
+
+/** Claims a run's datasets for its node, if the node still exists and the claim is allowed. */
+const claimFor = (workspace: Workspace, run: FinishedRun): Workspace => {
+  const written = writtenBy(run);
+  const node = Option.fromNullishOr(workspace.history.contents.nodes.get(run.node));
+  if (written.size === 0 || Option.isNone(node)) return workspace;
+  return Result.match(claimDatasets(graphOf(workspace), node.value, written), {
+    onFailure: () => workspace,
+    onSuccess: (writers) => ({ ...workspace, writers }),
+  });
+};
+
+const byName = Order.mapInput(Order.String, (node: Node) => node.name);
+
+/**
+ * Gives a restored node back the datasets its latest successful run wrote, where nobody else
+ * claimed them in the meantime. Nothing changes for a node whose datasets are all claimed.
+ */
+const reclaim = (workspace: Workspace): Workspace =>
+  Array.sort([...workspace.history.contents.nodes.values()], byName).reduce(
+    (state, node) =>
+      Option.match(latestSucceeded(runsOf(state, node.key)), {
+        onNone: () => state,
+        onSome: (run) =>
+          [...writtenBy(run)].every((dataset) => state.writers.has(dataset))
+            ? state
+            : claimFor(state, run),
+      }),
+    workspace,
+  );
+
+const appendRun = (workspace: Workspace, run: FinishedRun): Workspace => ({
+  ...workspace,
+  runs: new Map([...workspace.runs, [run.node, [...runsOf(workspace, run.node), run]]]),
+});
 
 /** Applies one logged event. It never fails, so replaying the log rebuilds the workspace. */
 export const applyWorkspaceEvent = (workspace: Workspace, event: WorkspaceEvent): Workspace => {
   switch (event._tag) {
     case "history": {
       const history = applyEvent(workspace.history, event.event);
-      return {
+      // A deleted node's datasets go with it, and come back with it when it is restored.
+      return reclaim({
         ...workspace,
         history,
-        // A node's datasets go with it, and do not come back when it is restored: its next
-        // run, or an earlier run that still matches, writes them again.
         writers: new Map(
           [...workspace.writers].filter(([, writer]) => history.contents.nodes.has(writer)),
         ),
-      };
+      });
     }
     case "turn": {
       const { turn } = event;
@@ -276,6 +360,27 @@ export const applyWorkspaceEvent = (workspace: Workspace, event: WorkspaceEvent)
     }
     case "mode":
       return { ...workspace, mode: event.mode };
+    case "run_started":
+      return {
+        ...workspace,
+        inFlight: new Map([...workspace.inFlight, [event.run.node, event.run]]),
+      };
+    case "run_finished": {
+      const { run } = event;
+      const ended: Workspace = {
+        ...workspace,
+        inFlight: new Map([...workspace.inFlight].filter(([, running]) => running.id !== run.id)),
+      };
+      return claimFor(appendRun(ended, run), run);
+    }
+    case "run_reused":
+      return Option.match(
+        Array.findLast(runsOf(workspace, event.node), (run) => run.id === event.run),
+        {
+          onNone: () => workspace,
+          onSome: (run) => claimFor(appendRun(workspace, run), run),
+        },
+      );
   }
 };
 
@@ -285,13 +390,67 @@ export const replayWorkspace = (
   events: ReadonlyArray<WorkspaceEvent>,
 ): Workspace => events.reduce(applyWorkspaceEvent, createWorkspace(genesis));
 
-const applied = (workspace: Workspace, events: ReadonlyArray<WorkspaceEvent>): Applied => ({
+/** Applies new events, and returns them with the workspace they give. */
+export const applied = (workspace: Workspace, events: ReadonlyArray<WorkspaceEvent>): Applied => ({
   workspace: events.reduce(applyWorkspaceEvent, workspace),
   events,
 });
 
-const fromHistory = (workspace: Workspace, { event }: Recorded): Applied =>
-  applied(workspace, [{ _tag: "history", event }]);
+/**
+ * The nodes an edit's changes reach: changed nodes, the nodes whose latest run read a changed
+ * param or lib module, every node when the dependencies changed, and everything downstream.
+ */
+const reachedBy = (
+  before: Workspace,
+  after: Workspace,
+  changes: ReadonlyArray<Change>,
+): ReadonlySet<NodeKey> => {
+  const nodes = [...before.history.contents.nodes.keys()];
+  const readers = (read: (reads: RunReads) => boolean) =>
+    nodes.filter((key) => Option.exists(latestReads(runsOf(before, key)), read));
+  const touched = new Set(
+    changes.flatMap((change): ReadonlyArray<NodeKey> => {
+      switch (change._tag) {
+        case "node":
+          return [change.key];
+        case "param": {
+          const names = [change.before, change.after].flatMap((param) =>
+            Option.toArray(Option.map(param, ({ name }) => name)),
+          );
+          return readers((reads) => names.some((name) => reads.params.has(name)));
+        }
+        case "lib":
+          return readers((reads) => reads.lib.has(change.path));
+        case "dependencies":
+          return nodes;
+      }
+    }),
+  );
+  return new Set([...affectedBy(graphOf(before), touched), ...affectedBy(graphOf(after), touched)]);
+};
+
+/**
+ * Records an edit, and cancels the runs in flight it reaches: they started from what the
+ * edit just changed.
+ */
+const fromHistory = (workspace: Workspace, { event }: Recorded): Applied => {
+  const edited = applied(workspace, [{ _tag: "history", event }]);
+  const reached = reachedBy(workspace, edited.workspace, event.changes);
+  const cancelled = [...edited.workspace.inFlight.values()]
+    .filter((run) => reached.has(run.node))
+    .flatMap((run): ReadonlyArray<WorkspaceEvent> =>
+      Option.toArray(
+        Option.map(Result.getSuccess(cancelRun(run, "superseded", event.at)), (ended) => ({
+          _tag: "run_finished",
+          run: ended,
+        })),
+      ),
+    );
+  return {
+    workspace: cancelled.reduce(applyWorkspaceEvent, edited.workspace),
+    events: [...edited.events, ...cancelled],
+  };
+};
 
 /** Whether this actor may make this edit now. */
 const checkActor = (
@@ -349,8 +508,8 @@ const updatesFor = (
       return Result.gen(function* () {
         yield* keyFree(nodes, command.key);
         yield* nameFree(nodes, command.name, Option.none(), "node");
-        const { key, name, kind, inputs, source } = command;
-        const created = yield* createNode({ key, name, kind, inputs, source });
+        const { key, name, kind, inputs, source, hash } = command;
+        const created = yield* createNode({ key, name, kind, inputs, source, hash });
         yield* checkInputs(graphOf(workspace), created, created.inputs);
         return putNode(created);
       });
@@ -430,7 +589,7 @@ const updatesFor = (
       return Result.gen(function* () {
         if (lib.has(command.path))
           return yield* Result.fail(new NameTaken({ what: "lib_module", name: command.path }));
-        const created = yield* createLibModule(command.path, command.source);
+        const created = yield* createLibModule(command.path, command.source, command.hash);
         const update: Update = { _tag: "lib", path: created.path, after: Option.some(created) };
         return [update];
       });

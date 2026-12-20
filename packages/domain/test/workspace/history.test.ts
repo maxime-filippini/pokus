@@ -25,6 +25,7 @@ import {
   type Recorded,
   type Update,
 } from "../../src/index.ts";
+import { hashOf } from "../support.ts";
 
 const at = DateTime.makeUnsafe("2026-12-20T10:00:00Z");
 const hex = (text: string) => Buffer.from(text).toString("hex").padEnd(26, "0").slice(0, 26);
@@ -48,6 +49,7 @@ const node = (name: string): Node =>
       kind: "generator",
       inputs: new Set(),
       source: "pass",
+      hash: hashOf("pass"),
     }),
   );
 
@@ -72,7 +74,11 @@ const locked = (digit: string): Dependencies => ({
   lockfile: Schema.decodeUnknownSync(ContentHash)(digit.repeat(64)),
 });
 const stats = Result.getOrThrow(
-  createLibModule(Schema.decodeUnknownSync(LibModulePath)("stats"), "def f(): pass"),
+  createLibModule(
+    Schema.decodeUnknownSync(LibModulePath)("stats"),
+    "def f(): pass",
+    hashOf("def f(): pass"),
+  ),
 );
 
 /** A workspace with `n_rows` at 100, `orders_gen` at code revision 1, and no lib modules. */
@@ -204,12 +210,16 @@ describe("undo and redo", () => {
   it("gives restored code a new revision", () => {
     const original = node("orders_gen");
     const saved = Result.getOrThrow(
-      saveCode(original, { baseRevision: original.code.revision, source: "print(1)" }),
+      saveCode(original, {
+        baseRevision: original.code.revision,
+        source: "print(1)",
+        hash: hashOf("print(1)"),
+      }),
     );
     const edited = edit(start, you, putNode(saved));
     const restored = undone(undo(edited, Option.getOrThrow(latestUndoable(edited)), at));
     expect(Option.map(nodeIn(restored, "orders_gen"), (each) => each.code)).toEqual(
-      Option.some({ revision: 3, source: "pass" }),
+      Option.some({ revision: 3, source: "pass", hash: hashOf("pass") }),
     );
   });
 });

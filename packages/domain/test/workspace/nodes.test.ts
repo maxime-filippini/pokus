@@ -18,6 +18,7 @@ import {
   type Node,
   type NodeKind,
 } from "../../src/index.ts";
+import { hashOf } from "../support.ts";
 
 const key = Schema.decodeUnknownSync(NodeKey)("n_01jfq3w8x2v6k9m4p7r5t0yzab");
 const nodeName = Schema.decodeUnknownSync(NodeName);
@@ -26,7 +27,14 @@ const datasets = (...names: string[]) =>
 const bytes = Schema.decodeUnknownSync(ByteCount);
 
 const create = (kind: NodeKind, inputs: ReadonlySet<DatasetName>) =>
-  createNode({ key, name: nodeName("orders_gen"), kind, inputs, source: "pass" });
+  createNode({
+    key,
+    name: nodeName("orders_gen"),
+    kind,
+    inputs,
+    source: "pass",
+    hash: hashOf("pass"),
+  });
 
 const created = (kind: NodeKind, inputs: ReadonlySet<DatasetName>): Node =>
   Result.getOrThrow(create(kind, inputs));
@@ -61,18 +69,26 @@ describe("changing a node", () => {
 
   it("saves code written against the current revision", () => {
     const node = created("generator", datasets());
-    const saved = saveCode(node, { baseRevision: node.code.revision, source: "print(1)" });
+    const saved = saveCode(node, {
+      baseRevision: node.code.revision,
+      source: "print(1)",
+      hash: hashOf("print(1)"),
+    });
     expect(Result.map(saved, ({ code }) => code)).toEqual(
-      Result.succeed({ revision: 2, source: "print(1)" }),
+      Result.succeed({ revision: 2, source: "print(1)", hash: hashOf("print(1)") }),
     );
   });
 
   it("refuses code written against an older revision, saying which is current", () => {
     const node = created("generator", datasets());
     const once = Result.getOrThrow(
-      saveCode(node, { baseRevision: node.code.revision, source: "a" }),
+      saveCode(node, { baseRevision: node.code.revision, source: "a", hash: hashOf("a") }),
     );
-    const stale = saveCode(once, { baseRevision: node.code.revision, source: "b" });
+    const stale = saveCode(once, {
+      baseRevision: node.code.revision,
+      source: "b",
+      hash: hashOf("b"),
+    });
     expect(
       Result.getFailure(stale).pipe(
         Option.map((error) =>
@@ -85,19 +101,23 @@ describe("changing a node", () => {
   it("treats saving unchanged code as nothing to save, even from an older revision", () => {
     const node = created("generator", datasets());
     const once = Result.getOrThrow(
-      saveCode(node, { baseRevision: node.code.revision, source: "a" }),
+      saveCode(node, { baseRevision: node.code.revision, source: "a", hash: hashOf("a") }),
     );
-    expect(saveCode(once, { baseRevision: once.code.revision, source: "a" })).toEqual(
-      Result.succeed(once),
-    );
-    expect(saveCode(once, { baseRevision: node.code.revision, source: "a" })).toEqual(
-      Result.succeed(once),
-    );
+    expect(
+      saveCode(once, { baseRevision: once.code.revision, source: "a", hash: hashOf("a") }),
+    ).toEqual(Result.succeed(once));
+    expect(
+      saveCode(once, { baseRevision: node.code.revision, source: "a", hash: hashOf("a") }),
+    ).toEqual(Result.succeed(once));
   });
 
   it("refuses source over 256 KiB", () => {
     const node = created("generator", datasets());
-    const huge = saveCode(node, { baseRevision: node.code.revision, source: "#".repeat(262_145) });
+    const huge = saveCode(node, {
+      baseRevision: node.code.revision,
+      source: "#".repeat(262_145),
+      hash: hashOf("#"),
+    });
     expect(failureTag(huge)).toEqual(Option.some("NodeRejected"));
   });
 
@@ -107,12 +127,18 @@ describe("changing a node", () => {
       saveCode(renameNode(node, nodeName("orders")), {
         baseRevision: node.code.revision,
         source: "a",
+        hash: hashOf("a"),
       }),
     );
     const restored = restoreNode(later, node);
-    expect([restored.name, restored.code]).toEqual(["orders_gen", { revision: 3, source: "pass" }]);
+    expect([restored.name, restored.code]).toEqual([
+      "orders_gen",
+      { revision: 3, source: "pass", hash: hashOf("pass") },
+    ]);
     expect(
-      Result.isFailure(saveCode(restored, { baseRevision: later.code.revision, source: "b" })),
+      Result.isFailure(
+        saveCode(restored, { baseRevision: later.code.revision, source: "b", hash: hashOf("b") }),
+      ),
     ).toBe(true);
   });
 
