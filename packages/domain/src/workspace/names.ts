@@ -58,6 +58,10 @@ export type NodeKey = typeof NodeKey.Type;
 export const ParamKey = generatedKey("p").pipe(Schema.brand("ParamKey"));
 export type ParamKey = typeof ParamKey.Type;
 
+/** A workspace's identity, fixed when it is created. Its Durable Object is named by it. */
+export const WorkspaceId = generatedKey("w").pipe(Schema.brand("WorkspaceId"));
+export type WorkspaceId = typeof WorkspaceId.Type;
+
 /** One execution of one node's script. History and logs refer to the run by it. */
 export const RunId = generatedKey("r").pipe(Schema.brand("RunId"));
 export type RunId = typeof RunId.Type;
