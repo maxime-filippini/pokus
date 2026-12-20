@@ -3,6 +3,7 @@ import { findReusableRun, freshness, type Freshness, type WorkspaceNow } from ".
 import { claimDatasets, runnable, type DatasetHasWriter, type InputCycle } from "./graph.ts";
 import { defaultRunLimits } from "./limits.ts";
 import { DatasetName, NodeKey, NodeName, RunId } from "./names.ts";
+import type { History } from "./history.ts";
 import type { Node } from "./nodes.ts";
 import {
   cancelRun,
@@ -104,22 +105,52 @@ export const nodeFreshness = (
   );
 
 /**
+ * Whether a node holds back from rebuilding by itself: you stopped its latest run, or its last
+ * two runs were lost, and nothing was edited since. A node you stopped stays stopped until you
+ * ask for a run or edit again. A node lost twice likely has no runner, and starting it again
+ * after every timeout would not help.
+ */
+const heldBack = (runs: ReadonlyArray<FinishedRun>, history: History) => {
+  const cancelledFor = (run: Option.Option<FinishedRun>) =>
+    Option.flatMap(run, ({ outcome }) =>
+      outcome._tag === "cancelled" ? Option.some(outcome.reason) : Option.none(),
+    );
+  return Option.match(Array.last(runs), {
+    onNone: () => false,
+    onSome: (last) => {
+      const latest = cancelledFor(Option.some(last));
+      const stopped = Option.contains(latest, "stopped");
+      const lostTwice =
+        Option.contains(latest, "lost") &&
+        Option.contains(cancelledFor(Option.fromNullishOr(runs.at(-2))), "lost");
+      const editedSince = Option.exists(Array.last(history.events), (event) =>
+        DateTime.isGreaterThan(event.at, last.finishedAt),
+      );
+      return (stopped || lostTwice) && !editedSince;
+    },
+  });
+};
+
+/**
  * The nodes to bring up to date next, in name order. A node waits when it rebuilds
- * automatically, has every declared input, and is not fresh. It is ready once nothing upstream
- * of it waits or runs. For each, reuse an earlier run if one matches, or start a run.
+ * automatically, has every declared input, is not fresh, and is not held back. It is ready
+ * once nothing upstream of it waits or runs. For each, reuse an earlier run if one matches,
+ * or start a run.
  */
 export const readyToRun = (
   workspace: Workspace,
   runtime: RuntimeVersion,
 ): ReadonlyArray<NodeKey> => {
   const available = availableNow(workspace);
-  const waiting = [...workspace.history.contents.nodes.values()].filter(
-    (node) =>
+  const waiting = [...workspace.history.contents.nodes.values()].filter((node) => {
+    const runs = runsOf(workspace, node.key);
+    return (
       node.rebuild === "auto" &&
       [...node.inputs].every((dataset) => available.datasets.has(dataset)) &&
-      freshness(runsOf(workspace, node.key), nowFor(workspace, node, runtime, available))._tag !==
-        "fresh",
-  );
+      freshness(runs, nowFor(workspace, node, runtime, available))._tag !== "fresh" &&
+      !heldBack(runs, workspace.history)
+    );
+  });
   return runnable(
     graphOf(workspace),
     new Set(waiting.map(({ key }) => key)),

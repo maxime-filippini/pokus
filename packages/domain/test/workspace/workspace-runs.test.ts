@@ -168,6 +168,36 @@ describe("what runs next", () => {
     expect(freshnessOf(generated, "gen")).toEqual(Result.succeed("fresh"));
     expect(datasetsNow(generated.workspace).get(dataset("orders"))?.hash).toBe(hash("1"));
   });
+
+  it("holds back a node you stopped, or lost twice, until you ask or edit", () => {
+    const end = (logged: Logged, id: string, reason: "stopped" | "lost") =>
+      step(start(logged, "gen", id), (workspace) =>
+        cancelNodeRun(workspace, runId(id), reason, at),
+      );
+    const later = DateTime.add(at, { minutes: 1 });
+    const editLater = (logged: Logged) =>
+      step(logged, (workspace) =>
+        editWorkspace(workspace, {
+          actor: you,
+          at: later,
+          command: { _tag: "set_param", param: paramKey("n_rows"), value: 200 },
+        }),
+      );
+
+    expect(readyToRun(end(fresh, "gen1", "stopped").workspace, runtime)).toEqual([]);
+    expect(readyToRun(editLater(end(fresh, "gen1", "stopped")).workspace, runtime)).toEqual([
+      nodeKey("gen"),
+    ]);
+
+    const lostOnce = end(fresh, "gen1", "lost");
+    expect(readyToRun(lostOnce.workspace, runtime)).toEqual([nodeKey("gen")]);
+    const lostTwice = end(lostOnce, "gen2", "lost");
+    expect(readyToRun(lostTwice.workspace, runtime)).toEqual([]);
+    expect(readyToRun(editLater(lostTwice).workspace, runtime)).toEqual([nodeKey("gen")]);
+
+    const asked = start(lostTwice, "gen", "gen3", { _tag: "requested" });
+    expect(asked.workspace.inFlight.has(nodeKey("gen"))).toBe(true);
+  });
 });
 
 describe("recording runs", () => {
