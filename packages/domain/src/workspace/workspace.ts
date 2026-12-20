@@ -6,6 +6,7 @@ import {
   PackageName,
   removePackage,
 } from "./dependencies.ts";
+import { PayloadKey, Projection } from "./freshness.ts";
 import {
   affectedBy,
   checkInputs,
@@ -128,6 +129,11 @@ export interface Workspace {
   readonly runs: ReadonlyMap<NodeKey, ReadonlyArray<FinishedRun>>;
   /** The run in flight for each node, if any. A new run of a node supersedes its last. */
   readonly inFlight: ReadonlyMap<NodeKey, RunningRun>;
+  /**
+   * What projecting each chart payload gave, by `payloadId`. Payloads are shared between
+   * charts and never change, so a projection is recorded once.
+   */
+  readonly projections: ReadonlyMap<string, Projection>;
 }
 
 /** One entry in the workspace's append-only log. */
@@ -141,6 +147,8 @@ export const WorkspaceEvent = Schema.Union([
   Schema.TaggedStruct("run_finished", { run: FinishedRun }),
   /** An earlier run that matches the workspace now became the node's latest again. */
   Schema.TaggedStruct("run_reused", { node: NodeKey, run: RunId, at: Schema.DateTimeUtc }),
+  /** The worker service projected some columns of a dataset version for charts. */
+  Schema.TaggedStruct("payload_projected", { key: PayloadKey, projection: Projection }),
 ]);
 export type WorkspaceEvent = typeof WorkspaceEvent.Type;
 
@@ -264,6 +272,7 @@ export const createWorkspace = (genesis: WorkspaceGenesis): Workspace => ({
   mode: genesis.mode,
   runs: new Map(),
   inFlight: new Map(),
+  projections: new Map(),
 });
 
 /** The node graph, for queries such as what is upstream or downstream of a node. */
@@ -275,6 +284,10 @@ export const graphOf = (workspace: Workspace): Graph => ({
 /** The nodes that read a node's datasets, to list before it is deleted. */
 export const readersOf = (workspace: Workspace, key: NodeKey): ReadonlyArray<NodeKey> =>
   removeNode(graphOf(workspace), key).readers;
+
+/** A payload's identity: its dataset version and columns. */
+export const payloadId = ({ dataset, hash, columns }: PayloadKey) =>
+  `${dataset}@${hash}:${columns.join(",")}`;
 
 /** The workspace's latest turn, the only one that can be running. */
 export const latestTurn = (workspace: Workspace) => Array.last(workspace.turns);
@@ -373,6 +386,11 @@ export const applyWorkspaceEvent = (workspace: Workspace, event: WorkspaceEvent)
       };
       return claimFor(appendRun(ended, run), run);
     }
+    case "payload_projected":
+      return {
+        ...workspace,
+        projections: new Map([...workspace.projections, [payloadId(event.key), event.projection]]),
+      };
     case "run_reused":
       return Option.match(
         Array.findLast(runsOf(workspace, event.node), (run) => run.id === event.run),
