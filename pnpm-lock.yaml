@@ -90,6 +90,12 @@ importers:
 
   apps/server:
     dependencies:
+      '@pokus/application':
+        specifier: workspace:*
+        version: link:../../packages/application
+      '@pokus/domain':
+        specifier: workspace:*
+        version: link:../../packages/domain
       effect:
         specifier: 'catalog:'
         version: 4.2.1

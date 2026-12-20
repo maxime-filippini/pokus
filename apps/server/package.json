@@ -6,6 +6,8 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
+    "@pokus/application": "workspace:*",
+    "@pokus/domain": "workspace:*",
     "effect": "catalog:"
   }
 }

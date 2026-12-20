@@ -56,6 +56,7 @@ import {
   type RunReport,
   type Seed,
   type TurnChange,
+  type TurnId,
   type TurnOrigin,
   type UndoUnit,
   type Workspace,
@@ -115,7 +116,7 @@ export interface EditOutcome {
 export interface Pending {
   readonly running: ReadonlyArray<RunId>;
   readonly ready: ReadonlyArray<NodeKey>;
-  readonly turn: Option.Option<string>;
+  readonly turn: Option.Option<TurnId>;
   readonly projections: number;
 }
 

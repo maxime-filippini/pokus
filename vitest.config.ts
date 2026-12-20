@@ -28,6 +28,8 @@ export default defineConfig({
         test: {
           name: "integration",
           include: ["infra/test/**/*.test.ts"],
+          // Each file runs its own local Alchemy dev stack; run them one at a time.
+          fileParallelism: false,
           testTimeout: 120_000,
           hookTimeout: 120_000,
           // Alchemy sends usage telemetry unless told not to.
