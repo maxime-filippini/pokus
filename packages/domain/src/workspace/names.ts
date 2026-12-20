@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { isPythonKeyword } from "./python.ts";
 
 /**
  * The shape of every name a person or the agent types in a workspace: a `snake_case` Python
@@ -24,42 +25,6 @@ export type DatasetName = typeof DatasetName.Type;
 export const ParamName = SnakeCaseIdentifier.pipe(Schema.brand("ParamName"));
 export type ParamName = typeof ParamName.Type;
 
-/** Lowercase Python keywords, which the pattern alone would accept but `import` rejects. */
-const pythonKeywords: ReadonlySet<string> = new Set([
-  "and",
-  "as",
-  "assert",
-  "async",
-  "await",
-  "break",
-  "class",
-  "continue",
-  "def",
-  "del",
-  "elif",
-  "else",
-  "except",
-  "finally",
-  "for",
-  "from",
-  "global",
-  "if",
-  "import",
-  "in",
-  "is",
-  "lambda",
-  "nonlocal",
-  "not",
-  "or",
-  "pass",
-  "raise",
-  "return",
-  "try",
-  "while",
-  "with",
-  "yield",
-]);
-
 /**
  * A module under the workspace's `lib/` package, as nodes import it: `stats.distributions`
  * is `lib/stats/distributions.py`, imported as `lib.stats.distributions`. Its path is its
@@ -69,7 +34,7 @@ export const LibModulePath = Schema.String.check(
   Schema.isPattern(/^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$/),
   Schema.isMaxLength(255),
   Schema.makeFilter((path) =>
-    path.split(".").every((segment) => segment.length <= 64 && !pythonKeywords.has(segment)),
+    path.split(".").every((segment) => segment.length <= 64 && !isPythonKeyword(segment)),
   ),
 ).pipe(Schema.brand("LibModulePath"));
 export type LibModulePath = typeof LibModulePath.Type;
