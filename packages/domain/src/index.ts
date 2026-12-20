@@ -1,6 +1,7 @@
 export * from "./workspace/distribution.ts";
 export * from "./workspace/freshness.ts";
 export * from "./workspace/graph.ts";
+export * from "./workspace/history.ts";
 export * from "./workspace/limits.ts";
 export * from "./workspace/local-date.ts";
 export * from "./workspace/names.ts";

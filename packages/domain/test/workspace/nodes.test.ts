@@ -10,6 +10,7 @@ import {
   NodeName,
   renameNode,
   resetLimits,
+  restoreNode,
   saveCode,
   setLimits,
   setRebuildPolicy,
@@ -98,6 +99,26 @@ describe("changing a node", () => {
     const node = created("generator", datasets());
     const huge = saveCode(node, { baseRevision: node.code.revision, source: "#".repeat(262_145) });
     expect(failureTag(huge)).toEqual(Option.some("NodeRejected"));
+  });
+
+  it("restores earlier code at a new revision, so a draft of the replaced code can't save", () => {
+    const node = created("generator", datasets());
+    const later = Result.getOrThrow(
+      saveCode(renameNode(node, nodeName("orders")), {
+        baseRevision: node.code.revision,
+        source: "a",
+      }),
+    );
+    const restored = restoreNode(later, node);
+    expect([restored.name, restored.code]).toEqual(["orders_gen", { revision: 3, source: "pass" }]);
+    expect(
+      Result.isFailure(saveCode(restored, { baseRevision: later.code.revision, source: "b" })),
+    ).toBe(true);
+  });
+
+  it("keeps the current revision when the restored code is the same", () => {
+    const node = created("generator", datasets());
+    expect(restoreNode(renameNode(node, nodeName("orders")), node)).toEqual(node);
   });
 
   it("keeps the kind's input rule when inputs change", () => {

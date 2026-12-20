@@ -121,6 +121,19 @@ export const saveCode = (
   });
 };
 
+/**
+ * Puts a node back to an earlier value, for undo and revert. Restored code becomes the next
+ * revision rather than its old one, so revisions only grow and a draft of the code being
+ * replaced is refused when saved.
+ */
+export const restoreNode = (current: Node, earlier: Node): Node => ({
+  ...earlier,
+  code:
+    earlier.code.source === current.code.source
+      ? current.code
+      : { revision: Revision.make(current.code.revision + 1), source: earlier.code.source },
+});
+
 /** Replaces the datasets a node may read, within its kind's rule. */
 export const declareInputs = (
   node: Node,
