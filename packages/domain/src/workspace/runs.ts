@@ -94,6 +94,13 @@ export const DatasetWritten = Schema.Struct({
 });
 export type DatasetWritten = typeof DatasetWritten.Type;
 
+/** The columns of each dataset a chart shows. They reach the browser by reference. */
+export const ChartData = Schema.ReadonlyMap(
+  DatasetName,
+  Schema.ReadonlySet(ColumnName).check(Schema.isMinSize(1)),
+).check(Schema.isMinSize(1));
+export type ChartData = typeof ChartData.Type;
+
 /** The largest chart option allowed. An option with no data in it is a few KB. */
 export const chartOptionMaxSize = 256 * 1024;
 
@@ -108,10 +115,7 @@ export const RunOutput = Schema.Union([
   }),
   Schema.TaggedStruct("chart", {
     option: Schema.Struct({ hash: ContentHash, size: ByteCount }),
-    data: Schema.ReadonlyMap(
-      DatasetName,
-      Schema.ReadonlySet(ColumnName).check(Schema.isMinSize(1)),
-    ).check(Schema.isMinSize(1)),
+    data: ChartData,
   }),
 ]);
 export type RunOutput = typeof RunOutput.Type;
