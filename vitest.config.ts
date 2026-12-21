@@ -10,7 +10,11 @@ export default defineConfig({
       {
         test: {
           name: "unit",
-          include: ["apps/server/test/**/*.test.ts", "scripts/**/*.test.ts"],
+          include: [
+            "apps/server/test/**/*.test.ts",
+            "packages/*/test/**/*.test.ts",
+            "scripts/**/*.test.ts",
+          ],
         },
       },
       {
