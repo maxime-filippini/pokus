@@ -47,7 +47,7 @@ describe("workspace object calls", () => {
           yield* object.call(
             JSON.stringify({
               _tag: "edit",
-              actor: { _tag: "user" },
+              actor: { _tag: "user", by: "owner" },
               input: {
                 _tag: "create_node",
                 name: "sales",
@@ -85,13 +85,13 @@ describe("registry object calls", () => {
           Layer.mergeAll(memoryRegistryStore(storage), alarm.layer, memoryPurger(storage)),
         );
         const created = reply(
-          yield* registry.call(JSON.stringify({ _tag: "create", title: " Demo " })),
+          yield* registry.call(JSON.stringify({ _tag: "create", title: " Demo ", by: "owner" })),
         );
         expect(created).toMatchObject({ _tag: "done", value: expect.stringMatching(/^w_/) });
         const listed = reply(yield* registry.call(JSON.stringify({ _tag: "list" })));
         expect(listed).toMatchObject({ _tag: "done", value: [{ _tag: "live", title: "Demo" }] });
         const taken = reply(
-          yield* registry.call(JSON.stringify({ _tag: "create", title: "Demo" })),
+          yield* registry.call(JSON.stringify({ _tag: "create", title: "Demo", by: "owner" })),
         );
         expect(taken).toMatchObject({ _tag: "refused", error: { _tag: "TitleTaken" } });
       }),

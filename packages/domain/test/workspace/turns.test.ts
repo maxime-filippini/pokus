@@ -22,7 +22,7 @@ const id = Schema.decodeUnknownSync(TurnId)("t_01jfq3w8x2v6k9m4p7r5t0yzab");
 const dollars = (amount: number) => Result.getOrThrow(fromDollars(amount));
 
 const running: RunningTurn = Result.getOrThrow(
-  startTurn(Option.none(), { id, origin: { _tag: "chat" }, at: at("10:00:00") }),
+  startTurn(Option.none(), { by: "owner", id, origin: { _tag: "chat" }, at: at("10:00:00") }),
 );
 const finished: Turn = Result.getOrThrow(completeTurn(running, at("10:01:00")));
 
@@ -35,7 +35,12 @@ describe("starting a turn", () => {
   });
 
   it("refuses a second turn while one is running, and allows one after it ends", () => {
-    const next = { id, origin: { _tag: "chat" } as const, at: at("10:02:00") };
+    const next = {
+      id,
+      origin: { _tag: "chat" } as const,
+      by: "owner" as const,
+      at: at("10:02:00"),
+    };
     expect(tagOf(startTurn(Option.some(running), next))).toEqual(Option.some("TurnInProgress"));
     expect(Result.isSuccess(startTurn(Option.some(finished), next))).toBe(true);
   });

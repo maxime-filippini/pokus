@@ -50,7 +50,7 @@ test.provider(
       });
       const node = (name: string, source: string, inputs: string[]) => ({
         _tag: "edit",
-        actor: { _tag: "user" },
+        actor: { _tag: "user", by: "owner" },
         input: {
           _tag: "create_node",
           name,

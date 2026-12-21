@@ -188,7 +188,7 @@ const historyEntries: ReadonlyArray<HistoryEntry> = fx.history.map((event) => ({
   seq: event.seq,
   at: event.at,
   kind: event._tag,
-  actor: event._tag === "edit" ? event.actor : { _tag: "user" },
+  actor: event._tag === "edit" ? event.actor : { _tag: "user", by: "owner" },
   unit: event._tag === "undo" || event._tag === "redo" ? Option.some(event.unit) : Option.none(),
   to: event._tag === "revert" ? Option.some(event.to) : Option.none(),
   summary: event.changes.flatMap(summarize),

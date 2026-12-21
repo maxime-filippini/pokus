@@ -1,4 +1,5 @@
 import { DateTime, Option, Result, Schema } from "effect";
+import { RecordedPrincipal, type Principal } from "../principal.ts";
 import { NodeKey, TurnId } from "./names.ts";
 import { ErrorMessage } from "./runs.ts";
 
@@ -85,6 +86,8 @@ export type TurnEnd = typeof TurnEnd.Type;
 const turnFields = {
   id: TurnId,
   origin: TurnOrigin,
+  /** The principal that asked for the turn. The agent's edits in it are recorded as theirs. */
+  by: RecordedPrincipal,
   startedAt: Schema.DateTimeUtc,
   /** What the turn has cost so far. Billing can arrive after it ends. */
   cost: Microdollars,
@@ -131,6 +134,7 @@ const inProgress = (latest: Option.Option<Turn>) =>
 export interface TurnStart {
   readonly id: TurnId;
   readonly origin: TurnOrigin;
+  readonly by: Principal;
   readonly at: DateTime.Utc;
 }
 
@@ -146,6 +150,7 @@ export const startTurn = (
         _tag: "running",
         id: start.id,
         origin: start.origin,
+        by: start.by,
         startedAt: start.at,
         cost: Microdollars.make(0),
         failedRuns: 0,

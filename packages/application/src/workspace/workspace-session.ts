@@ -50,6 +50,7 @@ import {
   type NodeKey,
   type Param,
   type PayloadKey,
+  type Principal,
   type Run,
   type RunId,
   type RunningRun,
@@ -473,9 +474,11 @@ export const openWorkspace = Effect.fn("openWorkspace")(function* (id: Workspace
           return outcomeOf(applied, created);
         }),
       ),
-    undo: (unit: UndoUnit) => edited((workspace, at) => undoWorkspace(workspace, unit, at)),
-    redo: edited(redoWorkspace),
-    revert: (to: EventSeq) => edited((workspace, at) => revertWorkspace(workspace, to, at)),
+    undo: (unit: UndoUnit, by: Principal) =>
+      edited((workspace, at) => undoWorkspace(workspace, unit, at, by)),
+    redo: (by: Principal) => edited((workspace, at) => redoWorkspace(workspace, at, by)),
+    revert: (to: EventSeq, by: Principal) =>
+      edited((workspace, at) => revertWorkspace(workspace, to, at, by)),
     setMode: (mode: AgentMode) =>
       change((at) =>
         Effect.map(
@@ -484,12 +487,12 @@ export const openWorkspace = Effect.fn("openWorkspace")(function* (id: Workspace
         ),
       ),
 
-    /** Starts an agent turn. The agent loop that drives it is not here. */
-    startTurn: (origin: TurnOrigin) =>
+    /** Starts an agent turn for a principal. The agent loop that drives it is not here. */
+    startTurn: (origin: TurnOrigin, by: Principal) =>
       change((at) =>
         Effect.gen(function* () {
           const turn = yield* ids.turn;
-          yield* apply((workspace) => startWorkspaceTurn(workspace, { id: turn, origin, at }));
+          yield* apply((workspace) => startWorkspaceTurn(workspace, { id: turn, origin, by, at }));
           return turn;
         }),
       ),

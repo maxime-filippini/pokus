@@ -10,6 +10,7 @@ import {
   purgeEntry,
   renameEntry,
   restoreEntry,
+  type Principal,
   type Registry,
   type WorkspaceId,
   type WorkspaceTitle,
@@ -65,11 +66,11 @@ export const openRegistry = Effect.gen(function* () {
     );
 
   return {
-    /** Adds a live workspace under a new id, and answers with its id. */
-    create: (title: WorkspaceTitle) =>
+    /** Adds a live workspace under a new id for a principal, and answers with its id. */
+    create: (title: WorkspaceTitle, by: Principal) =>
       Effect.gen(function* () {
         const id = yield* ids.workspace;
-        yield* change((registry, at) => createEntry(registry, { id, title, at }));
+        yield* change((registry, at) => createEntry(registry, { id, title, at, by }));
         return id;
       }),
     /** The live workspaces, newest first. */

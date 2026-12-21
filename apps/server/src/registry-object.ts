@@ -8,6 +8,7 @@ import {
 } from "@pokus/application";
 import {
   ConfirmationMismatch,
+  Principal,
   RecoveryExpired,
   TitleTaken,
   WorkspaceDeleted,
@@ -23,7 +24,7 @@ import { CallInvalid, encodeReply } from "./workspace-object.ts";
 
 /** One call to the registry's object, as JSON text over Durable Object RPC. */
 export const RegistryCall = Schema.Union([
-  Schema.TaggedStruct("create", { title: WorkspaceTitle }),
+  Schema.TaggedStruct("create", { title: WorkspaceTitle, by: Principal }),
   Schema.TaggedStruct("list", {}),
   Schema.TaggedStruct("rename", { workspace: WorkspaceId, title: WorkspaceTitle }),
   Schema.TaggedStruct("delete", { workspace: WorkspaceId, confirmation: Schema.String }),
@@ -37,6 +38,7 @@ export const RegistryRefusal = Schema.Union([
   WorkspaceNotFound,
   WorkspaceDeleted,
   ConfirmationMismatch,
+  Principal,
   WorkspaceNotDeleted,
   RecoveryExpired,
   StorageFailure,
@@ -77,7 +79,7 @@ export const handleRegistryCall = (
   const call = decoded.success;
   switch (call._tag) {
     case "create":
-      return answer(WorkspaceId, registry.create(call.title));
+      return answer(WorkspaceId, registry.create(call.title, call.by));
     case "list":
       return answer(Schema.Array(WorkspaceEntry), registry.list);
     case "rename":

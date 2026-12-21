@@ -18,7 +18,7 @@ import {
   type WorkspaceSession,
 } from "../src/index.ts";
 
-export const you: Actor = { _tag: "user" };
+export const you: Actor = { _tag: "user", by: "owner" };
 export const seed = Schema.decodeUnknownSync(Seed)(42);
 
 const hash = (digit: string) => Schema.decodeUnknownSync(ContentHash)(digit.repeat(64));

@@ -160,7 +160,7 @@ describe("WorkspaceSession", () => {
         const runs = (yield* opened.session.current).runs;
 
         const unit = Option.getOrThrow(latestUndoable((yield* opened.session.current).history));
-        yield* opened.session.undo(unit);
+        yield* opened.session.undo(unit, "owner");
 
         // No clock moved: both nodes are fresh again from earlier runs.
         const workspace = yield* opened.session.current;

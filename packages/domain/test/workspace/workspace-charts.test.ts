@@ -72,7 +72,7 @@ const step = (
 const create = (logged: Logged, name: string, kind: NodeKind, ...inputs: string[]) =>
   step(logged, (workspace) =>
     editWorkspace(workspace, {
-      actor: { _tag: "user" },
+      actor: { _tag: "user", by: "owner" },
       at,
       command: {
         _tag: "create_node",

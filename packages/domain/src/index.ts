@@ -17,3 +17,4 @@ export * from "./workspace/workspace-charts.ts";
 export * from "./workspace/workspace-queries.ts";
 export * from "./workspace/workspace-runs.ts";
 export * from "./workspace/workspace.ts";
+export * from "./principal.ts";

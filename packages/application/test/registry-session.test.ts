@@ -31,7 +31,7 @@ describe("RegistrySession", () => {
         const storage = yield* memoryStorage;
         const { registry, alarm } = yield* openOn(storage);
 
-        const id = yield* registry.create(title("Demo"));
+        const id = yield* registry.create(title("Demo"), "owner");
         const workspace = yield* open(storage, id);
         yield* workspace.session.create(seed, "manual");
         expect((yield* registry.list).map((entry) => entry.title)).toEqual(["Demo"]);
@@ -70,7 +70,7 @@ describe("RegistrySession", () => {
       Effect.gen(function* () {
         const storage = yield* memoryStorage;
         const { registry, alarm } = yield* openOn(storage);
-        const id = yield* registry.create(title("Demo"));
+        const id = yield* registry.create(title("Demo"), "owner");
         yield* registry.delete(id, "Demo");
         yield* TestClock.adjust(Duration.days(6));
         expect(yield* alarm.takeDue).toBe(false);

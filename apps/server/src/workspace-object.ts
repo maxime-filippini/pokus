@@ -47,6 +47,7 @@ import {
   NotUndoable,
   Param,
   ParamConfigRejected,
+  Principal,
   ParamValueRejected,
   RunAlreadyFinished,
   RunId,
@@ -78,11 +79,11 @@ import { Duration, Effect, Layer, Order, Schema, Array as Arr } from "effect";
 export const WorkspaceCall = Schema.Union([
   Schema.TaggedStruct("create", { seed: Seed, mode: AgentMode }),
   Schema.TaggedStruct("edit", { actor: Actor, input: EditInput }),
-  Schema.TaggedStruct("undo", { unit: UndoUnit }),
-  Schema.TaggedStruct("redo", {}),
-  Schema.TaggedStruct("revert", { to: EventSeq }),
+  Schema.TaggedStruct("undo", { unit: UndoUnit, by: Principal }),
+  Schema.TaggedStruct("redo", { by: Principal }),
+  Schema.TaggedStruct("revert", { to: EventSeq, by: Principal }),
   Schema.TaggedStruct("set_mode", { mode: AgentMode }),
-  Schema.TaggedStruct("start_turn", { origin: TurnOrigin }),
+  Schema.TaggedStruct("start_turn", { origin: TurnOrigin, by: Principal }),
   Schema.TaggedStruct("change_turn", {
     turn: TurnId,
     change: Schema.Union([
@@ -250,15 +251,15 @@ export const handleWorkspaceCall = (
     case "edit":
       return answer(EditOutcomeSchema, session.edit(call.actor, call.input));
     case "undo":
-      return answer(EditOutcomeSchema, session.undo(call.unit));
+      return answer(EditOutcomeSchema, session.undo(call.unit, call.by));
     case "redo":
-      return answer(EditOutcomeSchema, session.redo);
+      return answer(EditOutcomeSchema, session.redo(call.by));
     case "revert":
-      return answer(EditOutcomeSchema, session.revert(call.to));
+      return answer(EditOutcomeSchema, session.revert(call.to, call.by));
     case "set_mode":
       return answer(AgentMode, session.setMode(call.mode));
     case "start_turn":
-      return answer(TurnId, session.startTurn(call.origin));
+      return answer(TurnId, session.startTurn(call.origin, call.by));
     case "change_turn":
       return answer(nothing, asNull(session.changeTurn(call.turn, call.change)));
     case "request_run":

@@ -4,6 +4,7 @@ import { LibModule, restoreLibModule } from "./lib.ts";
 import { LibModulePath, NodeKey, NodeName, ParamKey, ParamName, TurnId } from "./names.ts";
 import { Node, restoreNode } from "./nodes.ts";
 import { Param } from "./params.ts";
+import { Principal, RecordedPrincipal } from "../principal.ts";
 
 /**
  * The parts of a workspace that edits change and undo restores. Runs are never undone: what
@@ -82,9 +83,12 @@ export const Changed = Schema.Union([
 ]);
 export type Changed = typeof Changed.Type;
 
-/** Who made an edit. The agent edits within a turn, which undoes as one unit. */
+/**
+ * Who made an edit: you, through the principal that sent the request, or the agent within a
+ * turn, which undoes as one unit. An agent edit belongs to the principal that started its turn.
+ */
 export const Actor = Schema.Union([
-  Schema.TaggedStruct("user", {}),
+  Schema.TaggedStruct("user", { by: RecordedPrincipal }),
   Schema.TaggedStruct("agent", { turn: TurnId }),
 ]).annotate({ identifier: "Actor" });
 export type Actor = typeof Actor.Type;
@@ -108,11 +112,22 @@ export const HistoryEvent = Schema.Union([
     actor: Actor,
     changes: Schema.NonEmptyArray(Change),
   }),
-  Schema.TaggedStruct("undo", { ...recorded, unit: UndoUnit, changes: Schema.Array(Change) }),
-  Schema.TaggedStruct("redo", { ...recorded, unit: UndoUnit, changes: Schema.Array(Change) }),
+  Schema.TaggedStruct("undo", {
+    ...recorded,
+    by: RecordedPrincipal,
+    unit: UndoUnit,
+    changes: Schema.Array(Change),
+  }),
+  Schema.TaggedStruct("redo", {
+    ...recorded,
+    by: RecordedPrincipal,
+    unit: UndoUnit,
+    changes: Schema.Array(Change),
+  }),
   /** Everything back to how it was just after event `to`, as one new step of yours. */
   Schema.TaggedStruct("revert", {
     ...recorded,
+    by: RecordedPrincipal,
     to: EventSeq,
     changes: Schema.NonEmptyArray(Change),
   }),
@@ -497,6 +512,7 @@ const reverse = (
   step: Step,
   tag: "undo" | "redo",
   at: DateTime.Utc,
+  by: Principal,
 ): Result.Result<Recorded, ChangedSince> =>
   Option.match(changedSince(history.contents, step.changes), {
     onSome: Result.fail,
@@ -506,6 +522,7 @@ const reverse = (
           _tag: tag,
           seq: nextSeq(history),
           at,
+          by,
           unit: step.unit,
           changes: putAllBack(history.contents, step.changes),
         }),
@@ -520,12 +537,13 @@ export const undo = (
   history: History,
   unit: UndoUnit,
   at: DateTime.Utc,
+  by: Principal,
 ): Result.Result<Recorded, NotUndoable | ChangedSince> =>
   Option.match(
     Array.findFirst(history.done, (step) => sameUnit(step.unit, unit)),
     {
       onNone: () => Result.fail(new NotUndoable({ unit })),
-      onSome: (step) => reverse(history, step, "undo", at),
+      onSome: (step) => reverse(history, step, "undo", at, by),
     },
   );
 
@@ -533,10 +551,11 @@ export const undo = (
 export const redo = (
   history: History,
   at: DateTime.Utc,
+  by: Principal,
 ): Result.Result<Recorded, NothingToRedo | ChangedSince> =>
   Option.match(Array.last(history.undone), {
     onNone: () => Result.fail(new NothingToRedo()),
-    onSome: (step) => reverse(history, step, "redo", at),
+    onSome: (step) => reverse(history, step, "redo", at, by),
   });
 
 /**
@@ -547,11 +566,14 @@ export const revertTo = (
   history: History,
   to: EventSeq,
   at: DateTime.Utc,
+  by: Principal,
 ): Result.Result<Recorded, EventNotFound | NothingToRevert> => {
   if (to > history.events.length) return Result.fail(new EventNotFound({ seq: to }));
   const since = net(history.events.slice(to).flatMap((event) => event.changes));
   const changes = putAllBack(history.contents, since);
   return Array.isReadonlyArrayNonEmpty(changes)
-    ? Result.succeed(record(history, { _tag: "revert", seq: nextSeq(history), at, to, changes }))
+    ? Result.succeed(
+        record(history, { _tag: "revert", seq: nextSeq(history), at, by, to, changes }),
+      )
     : Result.fail(new NothingToRevert({ to }));
 };
