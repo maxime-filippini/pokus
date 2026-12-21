@@ -2,6 +2,7 @@ import {
   manualAlarm,
   memoryArtifactStore,
   memoryPurger,
+  memoryReceipts,
   memoryRegistryStore,
   memoryStorage,
   memoryWorkspaceLog,
@@ -16,9 +17,8 @@ import {
   assertionHeader,
   localPrincipalHeader,
   identityFor,
-  memoryLedgerRows,
   Objects,
-  openLedgerObject,
+  ObjectUnreachable,
   openRegistryObject,
   openWorkspaceObject,
   routes,
@@ -28,49 +28,68 @@ import {
   type SigningKeys,
 } from "../src/index.ts";
 
+/**
+ * How many of the next workspace replies to lose. A lost reply is lost after the object made
+ * the change, as a dropped connection loses one.
+ */
+export interface ReplyLoss {
+  next: number;
+}
+
 /** Every object pokus holds, in memory, as the Worker reaches them over RPC. */
-export const memoryObjects = Layer.effect(
-  Objects,
-  Effect.gen(function* () {
-    const storage = yield* memoryStorage;
-    const scope = yield* Effect.scope;
-    const alarm = yield* manualAlarm;
-    const registry = yield* openRegistryObject.pipe(
-      Effect.provide(
-        Layer.mergeAll(memoryRegistryStore(storage), alarm.layer, memoryPurger(storage)),
-      ),
-    );
-    const ledger = yield* Effect.provide(openLedgerObject, memoryLedgerRows);
-    const opened = new Map<WorkspaceId, (json: string) => Effect.Effect<string>>();
-    const opening = yield* Semaphore.make(1);
-    const workspace = (id: WorkspaceId) =>
-      opening.withPermits(1)(
-        Effect.gen(function* () {
-          const known = opened.get(id);
-          if (known !== undefined) return known;
-          const objectAlarm = yield* manualAlarm;
-          const object = yield* openWorkspaceObject(id).pipe(
-            Effect.provide(
-              Layer.mergeAll(
-                memoryWorkspaceLog(storage, id),
-                objectAlarm.layer,
-                memoryArtifactStore(storage),
-              ),
-            ),
-            Scope.provide(scope),
-            Effect.orDie,
-          );
-          opened.set(id, object.call);
-          return object.call;
-        }),
+export const memoryObjects = (loss: ReplyLoss = { next: 0 }) =>
+  Layer.effect(
+    Objects,
+    Effect.gen(function* () {
+      const storage = yield* memoryStorage;
+      const scope = yield* Effect.scope;
+      const alarm = yield* manualAlarm;
+      const registry = yield* openRegistryObject.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            memoryRegistryStore(storage),
+            memoryReceipts(storage),
+            alarm.layer,
+            memoryPurger(storage),
+          ),
+        ),
       );
-    return Objects.of({
-      workspace: (id, json) => Effect.flatMap(workspace(id), (call) => call(json)),
-      registry: registry.call,
-      ledger: ledger.call,
-    });
-  }),
-);
+      const opened = new Map<WorkspaceId, (json: string) => Effect.Effect<string>>();
+      const opening = yield* Semaphore.make(1);
+      const workspace = (id: WorkspaceId) =>
+        opening.withPermits(1)(
+          Effect.gen(function* () {
+            const known = opened.get(id);
+            if (known !== undefined) return known;
+            const objectAlarm = yield* manualAlarm;
+            const object = yield* openWorkspaceObject(id).pipe(
+              Effect.provide(
+                Layer.mergeAll(
+                  memoryWorkspaceLog(storage, id),
+                  memoryReceipts(storage),
+                  objectAlarm.layer,
+                  memoryArtifactStore(storage),
+                ),
+              ),
+              Scope.provide(scope),
+              Effect.orDie,
+            );
+            opened.set(id, object.call);
+            return object.call;
+          }),
+        );
+      const losing = Effect.suspend(() => {
+        if (loss.next === 0) return Effect.void;
+        loss.next -= 1;
+        return Effect.fail(new ObjectUnreachable({ reason: "the reply was lost" }));
+      });
+      return Objects.of({
+        workspace: (id, json) =>
+          Effect.flatMap(workspace(id), (call) => Effect.tap(call(json), () => losing)),
+        registry: registry.call,
+      });
+    }),
+  );
 
 export const settings: AccessSettings = {
   teamDomain: "https://pokus-test.cloudflareaccess.com",
@@ -127,6 +146,7 @@ export const serve = (
   deployment: Deployment,
   keys: Layer.Layer<AccessKeys> = servedKeys({ keys: [], fetches: 0 }),
   stage: { readonly settings: boolean } = { settings: true },
+  loss: ReplyLoss = { next: 0 },
 ) =>
   HttpRouter.toWebHandler(
     routes.pipe(
@@ -137,7 +157,7 @@ export const serve = (
             stage.settings ? Option.some(settings) : Option.none(),
             () => keys,
           ),
-          memoryObjects,
+          memoryObjects(loss),
           Layer.succeed(ServedDeployment, deployment),
         ),
       ),

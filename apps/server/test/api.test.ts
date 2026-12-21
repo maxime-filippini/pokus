@@ -281,4 +281,53 @@ describe("idempotency keys", () => {
       expect(theirs.id).not.toBe(first.id);
     }),
   );
+
+  it.live("never applies a write twice when its reply was lost after the change", () =>
+    Effect.gen(function* () {
+      const loss = { next: 0 };
+      const lossy = serve("local", servedKeys({ keys: [], fetches: 0 }), { settings: true }, loss);
+      const api = yield* clientOf(lossy);
+
+      // The registry entry is made, then the workspace's own creation loses its reply. The
+      // retry gets the entry back and finishes the creation.
+      const created = write();
+      const payload = { title: title("Lost"), seed: Option.none(), prompt: Option.none() };
+      loss.next = 1;
+      const failed = yield* Effect.flip(api.workspaces.create({ headers: created, payload }));
+      expect(failed._tag).toBe("ServiceFailure");
+      const entry = yield* api.workspaces.create({ headers: created, payload });
+      const params = { id: entry.id };
+      expect((yield* api.reads.summary({ params })).nodes).toEqual([]);
+
+      // An edit lands, and its reply is lost on the way back. The retry gets the first
+      // reply; run again, it would have been refused with NameTaken.
+      const edit = write();
+      const command = {
+        _tag: "create_node",
+        name: nodeName("sales"),
+        kind: "generator",
+        inputs: new Set<DatasetName>(),
+        source: Option.none(),
+      } as const;
+      loss.next = 1;
+      const lost = yield* Effect.flip(
+        api.edits.command({ params, headers: edit, payload: command }),
+      );
+      expect(lost).toMatchObject({ _tag: "ServiceFailure", outcome: "unknown" });
+      const retried = yield* api.edits.command({ params, headers: edit, payload: command });
+      expect(Option.isSome(retried.seq)).toBe(true);
+      const history = yield* api.reads.history({
+        params,
+        query: {
+          node: Option.none(),
+          actor: Option.none(),
+          turn: Option.none(),
+          cursor: Option.none(),
+          limit: Option.none(),
+        },
+      });
+      expect(history.items.filter((item) => item.kind === "edit")).toHaveLength(1);
+      yield* Effect.promise(() => lossy.dispose());
+    }),
+  );
 });

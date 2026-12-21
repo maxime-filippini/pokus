@@ -6,6 +6,7 @@ import {
   DatasetPreview,
   GraphView,
   HistoryEntry,
+  IdempotencyKeyReused,
   maxArtifactSize,
   maxPageSize,
   NodeDetail,
@@ -24,6 +25,7 @@ import {
   fakeRunner,
   fakeSource,
   openWorkspace,
+  Receipts,
   RunnerUnavailable,
   RuntimeImage,
   StorageFailure,
@@ -32,6 +34,8 @@ import {
   WorkspaceAlreadyCreated,
   WorkspaceLog,
   WorkspaceNotCreated,
+  type Receipt,
+  type Receipting,
   type WorkspaceSession,
 } from "@pokus/application";
 import {
@@ -92,25 +96,40 @@ import {
   WorkspaceSeedProtected,
   type Workspace,
 } from "@pokus/domain";
-import { Array as Arr, Duration, Effect, Layer, Option, Order, Result, Schema } from "effect";
+import {
+  Array as Arr,
+  Duration,
+  Effect,
+  Layer,
+  Option,
+  Order,
+  Result,
+  Schema,
+  Semaphore,
+} from "effect";
+import { answerOnce, CallKey, type Replies } from "./receipts.ts";
 import { graphOf, historyEntryOf, nodeDetailOf, runView, summaryOf } from "./views.ts";
+
+/** A write's idempotency key, absent for calls that come from inside pokus. */
+export const keyed = Schema.OptionFromOptionalKey(CallKey);
 
 /**
  * One call to a workspace's object. Durable Object RPC carries it as JSON text, so domain
  * values cross it in their schema's JSON form and never by structured clone.
  *
- * Writes carry the principal behind them. Reads answer with the API's views, so the object
- * reads its workspace once per request and only the view crosses RPC.
+ * Writes carry the principal behind them, and the API's writes their idempotency key, which
+ * the object keeps with the change: see `answerOnce`. Reads answer with the API's views, so
+ * the object reads its workspace once per request and only the view crosses RPC.
  */
 export const WorkspaceCall = Schema.Union([
   Schema.TaggedStruct("create", { seed: Seed, mode: AgentMode }),
-  Schema.TaggedStruct("edit", { actor: Actor, input: EditInput }),
+  Schema.TaggedStruct("edit", { actor: Actor, input: EditInput, key: keyed }),
   /** None undoes the latest unit, or changes nothing when there is none. */
-  Schema.TaggedStruct("undo", { unit: Schema.Option(UndoUnit), by: Principal }),
-  Schema.TaggedStruct("redo", { by: Principal }),
-  Schema.TaggedStruct("revert", { to: EventSeq, by: Principal }),
-  Schema.TaggedStruct("set_mode", { mode: AgentMode }),
-  Schema.TaggedStruct("start_turn", { origin: TurnOrigin, by: Principal }),
+  Schema.TaggedStruct("undo", { unit: Schema.Option(UndoUnit), by: Principal, key: keyed }),
+  Schema.TaggedStruct("redo", { by: Principal, key: keyed }),
+  Schema.TaggedStruct("revert", { to: EventSeq, by: Principal, key: keyed }),
+  Schema.TaggedStruct("set_mode", { mode: AgentMode, key: keyed }),
+  Schema.TaggedStruct("start_turn", { origin: TurnOrigin, by: Principal, key: keyed }),
   Schema.TaggedStruct("change_turn", {
     turn: TurnId,
     change: Schema.Union([
@@ -122,10 +141,10 @@ export const WorkspaceCall = Schema.Union([
     ]),
   }),
   /** Stops a running turn and answers with it, finished. */
-  Schema.TaggedStruct("stop_turn", { turn: TurnId }),
-  Schema.TaggedStruct("request_run", { node: NodeKey }),
+  Schema.TaggedStruct("stop_turn", { turn: TurnId, key: keyed }),
+  Schema.TaggedStruct("request_run", { node: NodeKey, key: keyed }),
   /** Stops a run and answers with it, finished. */
-  Schema.TaggedStruct("stop_run", { run: RunId }),
+  Schema.TaggedStruct("stop_run", { run: RunId, key: keyed }),
   Schema.TaggedStruct("receive_report", { run: RunId, report: RunReport }),
   Schema.TaggedStruct("pending", {}),
   Schema.TaggedStruct("fingerprint", {}),
@@ -153,6 +172,7 @@ export type WorkspaceCall = typeof WorkspaceCall.Type;
 
 /** Why a workspace refused a call. Nothing changed, except perhaps for `StorageFailure`. */
 export const WorkspaceRefusal = Schema.Union([
+  IdempotencyKeyReused,
   EditLocked,
   TurnNotRunning,
   NotFound,
@@ -269,16 +289,40 @@ const decodeCall = Schema.decodeUnknownResult(
   Schema.fromJsonString(Schema.toCodecJson(WorkspaceCall)),
 );
 
+/** How a workspace object replies to a call answered with the JSON form of `schema`. */
+const repliesOf = <A, I>(schema: Schema.Codec<A, I>): Replies<A, WorkspaceRefusal> => ({
+  done: (value) =>
+    encodeReply({ _tag: "done", value: Schema.encodeSync(Schema.toCodecJson(schema))(value) }),
+  refused: (error) => encodeReply({ _tag: "refused", error: encodeRefusal(error) }),
+});
+
+/**
+ * How a workspace object replies to a write that answers with what it found: its view in the
+ * JSON form of `schema`, or `missing` when it found nothing.
+ */
+const repliesFound = <F, A, I>(
+  schema: Schema.Codec<A, I>,
+  view: (found: F) => A,
+  missing: WorkspaceRefusal,
+): Replies<Option.Option<F>, WorkspaceRefusal> => {
+  const replies = repliesOf(schema);
+  return {
+    done: Option.match({
+      onNone: () => replies.refused(missing),
+      onSome: (found) => replies.done(view(found)),
+    }),
+    refused: replies.refused,
+  };
+};
+
 /** Runs a call and answers with the JSON form of `schema`. */
 const answer = <A, I, E extends WorkspaceRefusal>(
   schema: Schema.Codec<A, I>,
   effect: Effect.Effect<A, E>,
-) =>
-  Effect.match(effect, {
-    onSuccess: (value) =>
-      encodeReply({ _tag: "done", value: Schema.encodeSync(Schema.toCodecJson(schema))(value) }),
-    onFailure: (error) => encodeReply({ _tag: "refused", error: encodeRefusal(error) }),
-  });
+) => {
+  const replies = repliesOf(schema);
+  return Effect.match(effect, { onSuccess: replies.done, onFailure: replies.refused });
+};
 
 const nothing = Schema.Null;
 const asNull = <A, E>(effect: Effect.Effect<A, E>) => Effect.as(effect, null);
@@ -298,6 +342,9 @@ export interface WorkspaceHost {
   readonly session: WorkspaceSession;
   readonly runtime: RuntimeVersion;
   readonly artifacts: ArtifactStore["Service"];
+  readonly receipts: Receipts["Service"];
+  /** Held by each keyed write, so duplicates wait for the first. */
+  readonly keyedWrites: Semaphore.Semaphore;
 }
 
 const decodePreview = Schema.decodeUnknownResult(
@@ -339,9 +386,6 @@ const artifactOf = ({ session, artifacts }: WorkspaceHost, hash: ContentHash) =>
     return bytes.value;
   });
 
-const findFinishedRun = (workspace: Workspace, run: RunId) =>
-  Arr.findFirst([...workspace.runs.values()].flat(), (each) => each.id === run);
-
 /** Answers one call to a workspace, as its object receives it. */
 export const handleWorkspaceCall = (host: WorkspaceHost, json: string): Effect.Effect<string> => {
   const decoded = decodeCall(json);
@@ -354,14 +398,31 @@ export const handleWorkspaceCall = (host: WorkspaceHost, json: string): Effect.E
     );
   const { session, runtime } = host;
   const call = decoded.success;
+  /** Runs a write at most once per key, and answers with the JSON form of `schema`. */
+  const once = <A, I>(
+    schema: Schema.Codec<A, I>,
+    key: Option.Option<CallKey>,
+    write: (receipt: Receipting<A>) => Effect.Effect<A, WorkspaceRefusal>,
+  ) => answerOnce(host.receipts, host.keyedWrites, key, write, repliesOf(schema));
+  /** As `once`, for a write that answers with what it found, or `missing`. */
+  const onceFound = <F, A, I>(
+    schema: Schema.Codec<A, I>,
+    view: (found: F) => A,
+    missing: WorkspaceRefusal,
+    key: Option.Option<CallKey>,
+    write: (
+      receipt: Receipting<Option.Option<F>>,
+    ) => Effect.Effect<Option.Option<F>, WorkspaceRefusal>,
+  ) => answerOnce(host.receipts, host.keyedWrites, key, write, repliesFound(schema, view, missing));
   switch (call._tag) {
     case "create":
       return answer(nothing, asNull(session.create(call.seed, call.mode)));
     case "edit":
-      return answer(EditOutcomeSchema, session.edit(call.actor, call.input));
+      return once(EditOutcomeSchema, call.key, (receipt) =>
+        session.edit(call.actor, call.input, receipt),
+      );
     case "undo":
-      return answer(
-        EditOutcomeSchema,
+      return once(EditOutcomeSchema, call.key, (receipt) =>
         Effect.flatMap(
           Option.match(call.unit, {
             onSome: (unit) => Effect.succeed(Option.some(unit)),
@@ -370,44 +431,35 @@ export const handleWorkspaceCall = (host: WorkspaceHost, json: string): Effect.E
           Option.match({
             onNone: () =>
               Effect.succeed({ seq: Option.none(), changes: [], created: Option.none() }),
-            onSome: (unit) => session.undo(unit, call.by),
+            onSome: (unit) => session.undo(unit, call.by, receipt),
           }),
         ),
       );
     case "redo":
-      return answer(EditOutcomeSchema, session.redo(call.by));
+      return once(EditOutcomeSchema, call.key, (receipt) => session.redo(call.by, receipt));
     case "revert":
-      return answer(EditOutcomeSchema, session.revert(call.to, call.by));
+      return once(EditOutcomeSchema, call.key, (receipt) =>
+        session.revert(call.to, call.by, receipt),
+      );
     case "set_mode":
-      return answer(AgentMode, session.setMode(call.mode));
+      return once(AgentMode, call.key, (receipt) => session.setMode(call.mode, receipt));
     case "start_turn":
-      return answer(TurnId, session.startTurn(call.origin, call.by));
+      return once(TurnId, call.key, (receipt) => session.startTurn(call.origin, call.by, receipt));
     case "change_turn":
       return answer(nothing, asNull(session.changeTurn(call.turn, call.change)));
     case "stop_turn":
-      return answer(
+      return onceFound(
         FinishedTurn,
-        Effect.gen(function* () {
-          yield* session.changeTurn(call.turn, { _tag: "stop" });
-          const turn = Arr.findFirst(
-            (yield* session.current).turns,
-            (each) => each.id === call.turn,
-          );
-          if (Option.isSome(turn) && turn.value._tag === "finished") return turn.value;
-          return yield* Effect.fail(new TurnNotFound({ turn: call.turn }));
-        }),
+        (turn: FinishedTurn) => turn,
+        new TurnNotFound({ turn: call.turn }),
+        call.key,
+        (receipt) => session.stopTurn(call.turn, receipt),
       );
     case "request_run":
-      return answer(RunId, session.requestRun(call.node));
+      return once(RunId, call.key, (receipt) => session.requestRun(call.node, receipt));
     case "stop_run":
-      return answer(
-        RunView,
-        Effect.gen(function* () {
-          yield* session.stopRun(call.run);
-          const run = findFinishedRun(yield* session.current, call.run);
-          if (Option.isNone(run)) return yield* Effect.fail(new RunNotFound({ run: call.run }));
-          return runView(run.value);
-        }),
+      return onceFound(RunView, runView, new RunNotFound({ run: call.run }), call.key, (receipt) =>
+        session.stopRun(call.run, receipt),
       );
     case "receive_report":
       return answer(nothing, asNull(session.receiveReport(call.run, call.report)));
@@ -512,16 +564,24 @@ export const localWorkspaceServices = Layer.mergeAll(
 const decodeWorkspaceId = Schema.decodeUnknownSync(WorkspaceId);
 
 /**
- * Opens the workspace an object is named after, on the log, alarm and artifact store its
- * host provides. The object answers `call` with an `ObjectReply`, and runs `alarm` when its
+ * Opens the workspace an object is named after, on the log, receipts, alarm and artifact
+ * store its host provides. The object answers `call` with an `ObjectReply`, and runs `alarm` when its
  * alarm fires.
  */
 export const openWorkspaceObject = (name: string) =>
   Effect.gen(function* () {
     const id = decodeWorkspaceId(name);
     const artifacts = yield* ArtifactStore;
+    const receipts = yield* Receipts;
     const session = yield* openWorkspace(id).pipe(Effect.provide(localWorkspaceServices));
-    const host: WorkspaceHost = { id, session, runtime: localRuntimeImage.version, artifacts };
+    const host: WorkspaceHost = {
+      id,
+      session,
+      runtime: localRuntimeImage.version,
+      artifacts,
+      receipts,
+      keyedWrites: yield* Semaphore.make(1),
+    };
     return {
       session,
       call: (json: string) => handleWorkspaceCall(host, json),
@@ -531,4 +591,13 @@ export const openWorkspaceObject = (name: string) =>
   });
 
 /** Node sources that script the local stage's fake runner. */
-export { Alarm, ArtifactStore, contentHashOf, fakeSource, StorageFailure, WorkspaceLog };
+export {
+  Alarm,
+  ArtifactStore,
+  contentHashOf,
+  fakeSource,
+  Receipts,
+  StorageFailure,
+  WorkspaceLog,
+  type Receipt,
+};

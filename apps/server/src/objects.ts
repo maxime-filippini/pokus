@@ -14,8 +14,8 @@ export class ReplyUnreadable extends Schema.TaggedError<ReplyUnreadable>()("Repl
 }) {}
 
 /**
- * The objects that hold pokus's state, as the server reaches them: one per workspace, the
- * registry and the idempotency ledger. Each takes a call as JSON text and answers with an
+ * The objects that hold pokus's state, as the server reaches them: one per workspace and the
+ * registry. Each takes a call as JSON text and answers with an
  * `ObjectReply` as JSON text. The Worker reaches them over Durable Object RPC; tests hold
  * them in memory.
  */
@@ -24,7 +24,6 @@ export class Objects extends Context.Service<
   {
     readonly workspace: (id: WorkspaceId, call: string) => Effect.Effect<string, ObjectUnreachable>;
     readonly registry: (call: string) => Effect.Effect<string, ObjectUnreachable>;
-    readonly ledger: (call: string) => Effect.Effect<string, ObjectUnreachable>;
   }
 >()("pokus/server/Objects") {}
 

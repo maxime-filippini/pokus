@@ -7,8 +7,8 @@ export const apiPrefix = "/api";
 export * from "./access.ts";
 export * from "./api.ts";
 export * from "./authorization.ts";
-export * from "./ledger.ts";
 export * from "./objects.ts";
+export * from "./receipts.ts";
 export * from "./registry-object.ts";
 export * from "./workspace-object.ts";
 

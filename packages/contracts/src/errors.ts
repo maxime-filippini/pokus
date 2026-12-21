@@ -116,13 +116,6 @@ export class IdempotencyKeyReused extends Schema.TaggedError<IdempotencyKeyReuse
   { httpApiStatus: 422 },
 ) {}
 
-/** A request with the same key is still being processed. Retry it once that one answers. */
-export class IdempotencyKeyInFlight extends Schema.TaggedError<IdempotencyKeyInFlight>()(
-  "IdempotencyKeyInFlight",
-  { key: IdempotencyKey },
-  { httpApiStatus: 409 },
-) {}
-
 /** The cursor did not come from this list, or the list changed shape. Start from the top. */
 export class CursorInvalid extends Schema.TaggedError<CursorInvalid>()(
   "CursorInvalid",
@@ -206,8 +199,11 @@ export const anyWorkspaceRequest = [
   ApiWorkspaceDeleted,
 ] as const;
 
-/** What any write can fail with, on top of what the request itself can. */
-export const anyWrite = [IdempotencyKeyReused, IdempotencyKeyInFlight] as const;
+/**
+ * What any write can fail with, on top of what the request itself can. A retry sent while
+ * the first request still runs waits for it, and gets its reply.
+ */
+export const anyWrite = [IdempotencyKeyReused] as const;
 
 /** Every way an edit can be refused, as `editWorkspace` refuses it. */
 export const editRefused = [

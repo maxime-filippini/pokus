@@ -6,8 +6,6 @@ import {
   defaultSettleTimeout,
   Forbidden,
   IdempotencyKey,
-  IdempotencyKeyInFlight,
-  IdempotencyKeyReused,
   PokusApi,
   ServiceFailure,
   Unauthenticated,
@@ -31,7 +29,6 @@ import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "e
 import { HttpApiBuilder } from "effect/http-api";
 import { AccessIdentity, Caller, type Deployment } from "./access.ts";
 import { permits, reaches, type Operation } from "./authorization.ts";
-import { Ledger, ledgerOverObjects, type LedgerScope, type StoredReply } from "./ledger.ts";
 import {
   ask,
   callEncoder,
@@ -39,6 +36,7 @@ import {
   type ObjectUnreachable,
   type ReplyUnreadable,
 } from "./objects.ts";
+import type { CallKey } from "./receipts.ts";
 import { RegistryCall, RegistryRefusal } from "./registry-object.ts";
 import {
   ArtifactBytesJson,
@@ -60,6 +58,11 @@ import {
 /** The deployment this server runs in, which decides what automation may do. */
 export class ServedDeployment extends Context.Service<ServedDeployment, Deployment>()(
   "pokus/server/ServedDeployment",
+) {}
+
+/** The idempotency key of the request being handled, if it is a write that carries one. */
+export class RequestKey extends Context.Service<RequestKey, Option.Option<CallKey>>()(
+  "pokus/server/RequestKey",
 ) {}
 
 // ---------------------------------------------------------------------------------------------
@@ -107,6 +110,13 @@ const declaring =
         return serviceFailure(uncertain ? "unknown" : "not_applied", error);
       },
     );
+
+/**
+ * As `declaring`, for a write that carries the request's idempotency key: it also keeps
+ * `IdempotencyKeyReused`, which every such write may answer.
+ */
+const keyedWrite = <const Tags extends ReadonlyArray<string>>(...tags: Tags) =>
+  declaring([...tags, "IdempotencyKeyReused"] as const, true);
 
 // ---------------------------------------------------------------------------------------------
 // Objects
@@ -161,19 +171,6 @@ const authorizeOn = (operation: Operation, id: WorkspaceId) =>
       return yield* Effect.fail(new WorkspaceDeleted({ workspace: id }));
     return principal;
   });
-
-/** The entry after a registry change, which the change's endpoint answers with. */
-const entryAfter = (id: WorkspaceId) =>
-  Effect.flatMap(
-    declaring(
-      [],
-      true,
-    )(onRegistry({ _tag: "entry", workspace: id }, Schema.Option(WorkspaceEntry))),
-    Option.match({
-      onNone: () => Effect.fail(new WorkspaceNotFound({ workspace: id })),
-      onSome: Effect.succeed,
-    }),
-  );
 
 // ---------------------------------------------------------------------------------------------
 // Pages
@@ -254,61 +251,79 @@ const WorkspacesLive = HttpApiBuilder.group(PokusApi, "workspaces", (handlers) =
           onSome: Effect.succeed,
           onNone: () => Effect.map(Random.nextIntBetween(0, 2 ** 31), (each) => Seed.make(each)),
         });
-        const entry = yield* declaring(
-          ["TitleTaken"],
-          true,
-        )(onRegistry({ _tag: "create", title: payload.title, by: principal }, WorkspaceEntry));
+        const key = yield* RequestKey;
+        const entry = yield* keyedWrite("TitleTaken")(
+          onRegistry({ _tag: "create", title: payload.title, by: principal, key }, WorkspaceEntry),
+        );
+        // A retry gets the entry back from the registry's receipt and finishes the creation
+        // the first attempt may not have reached.
         yield* declaring(
           [],
           true,
-        )(onWorkspace(entry.id, { _tag: "create", seed, mode: "manual" }, Schema.Null));
+        )(
+          Effect.catchTag(
+            onWorkspace(entry.id, { _tag: "create", seed, mode: "manual" }, Schema.Null),
+            "WorkspaceAlreadyCreated",
+            () => Effect.succeed(null),
+          ),
+        );
         return entry;
       }),
     )
     .handle("rename", ({ params, payload }) =>
       Effect.gen(function* () {
         yield* authorizeOn("workspaces.rename", params.id);
-        yield* declaring(
-          ["TitleTaken", "WorkspaceNotFound", "WorkspaceDeleted"],
-          true,
-        )(onRegistry({ _tag: "rename", workspace: params.id, title: payload.title }, Schema.Null));
-        return yield* entryAfter(params.id);
+        const key = yield* RequestKey;
+        return yield* keyedWrite(
+          "TitleTaken",
+          "WorkspaceNotFound",
+          "WorkspaceDeleted",
+        )(
+          onRegistry(
+            { _tag: "rename", workspace: params.id, title: payload.title, key },
+            WorkspaceEntry,
+          ),
+        );
       }),
     )
     .handle("delete", ({ params, payload }) =>
       Effect.gen(function* () {
         yield* authorizeOn("workspaces.delete", params.id);
-        yield* declaring(
-          ["ConfirmationMismatch", "WorkspaceNotFound", "WorkspaceDeleted"],
-          true,
+        const key = yield* RequestKey;
+        return yield* keyedWrite(
+          "ConfirmationMismatch",
+          "WorkspaceNotFound",
+          "WorkspaceDeleted",
         )(
           onRegistry(
-            { _tag: "delete", workspace: params.id, confirmation: payload.confirmation },
-            Schema.Null,
+            { _tag: "delete", workspace: params.id, confirmation: payload.confirmation, key },
+            WorkspaceEntry,
           ),
         );
-        return yield* entryAfter(params.id);
       }),
     )
     .handle("restore", ({ params }) =>
       Effect.gen(function* () {
         const principal = yield* authorize("workspaces.restore");
         yield* entryFor(principal, params.id);
-        yield* declaring(
-          ["WorkspaceNotFound", "WorkspaceNotDeleted", "RecoveryExpired", "TitleTaken"],
-          true,
-        )(onRegistry({ _tag: "restore", workspace: params.id }, Schema.Null));
-        return yield* entryAfter(params.id);
+        const key = yield* RequestKey;
+        return yield* keyedWrite(
+          "WorkspaceNotFound",
+          "WorkspaceNotDeleted",
+          "RecoveryExpired",
+          "TitleTaken",
+        )(onRegistry({ _tag: "restore", workspace: params.id, key }, WorkspaceEntry));
       }),
     )
     .handle("purge", ({ params }) =>
       Effect.gen(function* () {
         const principal = yield* authorize("workspaces.purge");
         yield* entryFor(principal, params.id);
-        yield* declaring(
-          ["WorkspaceNotFound", "WorkspaceNotDeleted", "NotDueForPurge"],
-          true,
-        )(onRegistry({ _tag: "purge", workspace: params.id }, Schema.Null));
+        yield* keyedWrite(
+          "WorkspaceNotFound",
+          "WorkspaceNotDeleted",
+          "NotDueForPurge",
+        )(onRegistry({ _tag: "purge", workspace: params.id, key: yield* RequestKey }, Schema.Void));
       }),
     ),
 );
@@ -333,13 +348,10 @@ const EditsLive = HttpApiBuilder.group(PokusApi, "edits", (handlers) =>
     .handle("command", ({ params, payload }) =>
       Effect.gen(function* () {
         const by = yield* authorizeOn("edits.command", params.id);
-        return yield* declaring(
-          editRefused,
-          true,
-        )(
+        return yield* keyedWrite(...editRefused)(
           onWorkspace(
             params.id,
-            { _tag: "edit", actor: { _tag: "user", by }, input: payload },
+            { _tag: "edit", actor: { _tag: "user", by }, input: payload, key: yield* RequestKey },
             EditOutcomeSchema,
           ),
         );
@@ -348,37 +360,55 @@ const EditsLive = HttpApiBuilder.group(PokusApi, "edits", (handlers) =>
     .handle("undo", ({ params, payload }) =>
       Effect.gen(function* () {
         const by = yield* authorizeOn("edits.undo", params.id);
-        return yield* declaring(
-          ["EditLocked", "NotUndoable", "ChangedSince"],
-          true,
-        )(onWorkspace(params.id, { _tag: "undo", unit: payload.unit, by }, EditOutcomeSchema));
+        return yield* keyedWrite(
+          "EditLocked",
+          "NotUndoable",
+          "ChangedSince",
+        )(
+          onWorkspace(
+            params.id,
+            { _tag: "undo", unit: payload.unit, by, key: yield* RequestKey },
+            EditOutcomeSchema,
+          ),
+        );
       }),
     )
     .handle("redo", ({ params }) =>
       Effect.gen(function* () {
         const by = yield* authorizeOn("edits.redo", params.id);
-        return yield* declaring(
-          ["EditLocked", "NothingToRedo", "ChangedSince"],
-          true,
-        )(onWorkspace(params.id, { _tag: "redo", by }, EditOutcomeSchema));
+        return yield* keyedWrite(
+          "EditLocked",
+          "NothingToRedo",
+          "ChangedSince",
+        )(onWorkspace(params.id, { _tag: "redo", by, key: yield* RequestKey }, EditOutcomeSchema));
       }),
     )
     .handle("revert", ({ params, payload }) =>
       Effect.gen(function* () {
         const by = yield* authorizeOn("edits.revert", params.id);
-        return yield* declaring(
-          ["EditLocked", "EventNotFound", "NothingToRevert"],
-          true,
-        )(onWorkspace(params.id, { _tag: "revert", to: payload.seq, by }, EditOutcomeSchema));
+        return yield* keyedWrite(
+          "EditLocked",
+          "EventNotFound",
+          "NothingToRevert",
+        )(
+          onWorkspace(
+            params.id,
+            { _tag: "revert", to: payload.seq, by, key: yield* RequestKey },
+            EditOutcomeSchema,
+          ),
+        );
       }),
     )
     .handle("mode", ({ params, payload }) =>
       Effect.gen(function* () {
         yield* authorizeOn("edits.mode", params.id);
-        const mode = yield* declaring(
-          ["TurnInProgress"],
-          true,
-        )(onWorkspace(params.id, { _tag: "set_mode", mode: payload.mode }, AgentMode));
+        const mode = yield* keyedWrite("TurnInProgress")(
+          onWorkspace(
+            params.id,
+            { _tag: "set_mode", mode: payload.mode, key: yield* RequestKey },
+            AgentMode,
+          ),
+        );
         return { mode };
       }),
     ),
@@ -389,20 +419,32 @@ const RunsLive = HttpApiBuilder.group(PokusApi, "runs", (handlers) =>
     .handle("request", ({ params }) =>
       Effect.gen(function* () {
         yield* authorizeOn("runs.request", params.id);
-        const run = yield* declaring(
-          ["NotFound", "InputsMissing"],
-          true,
-        )(onWorkspace(params.id, { _tag: "request_run", node: params.node }, RunId));
+        const run = yield* keyedWrite(
+          "NotFound",
+          "InputsMissing",
+        )(
+          onWorkspace(
+            params.id,
+            { _tag: "request_run", node: params.node, key: yield* RequestKey },
+            RunId,
+          ),
+        );
         return { run };
       }),
     )
     .handle("stop", ({ params }) =>
       Effect.gen(function* () {
         yield* authorizeOn("runs.stop", params.id);
-        return yield* declaring(
-          ["RunNotFound", "RunAlreadyFinished"],
-          true,
-        )(onWorkspace(params.id, { _tag: "stop_run", run: params.run }, RunView));
+        return yield* keyedWrite(
+          "RunNotFound",
+          "RunAlreadyFinished",
+        )(
+          onWorkspace(
+            params.id,
+            { _tag: "stop_run", run: params.run, key: yield* RequestKey },
+            RunView,
+          ),
+        );
       }),
     ),
 );
@@ -419,10 +461,16 @@ const TurnsLive = HttpApiBuilder.group(PokusApi, "turns", (handlers) =>
     .handle("stop", ({ params }) =>
       Effect.gen(function* () {
         yield* authorizeOn("turns.stop", params.id);
-        return yield* declaring(
-          ["TurnNotFound", "TurnAlreadyFinished"],
-          true,
-        )(onWorkspace(params.id, { _tag: "stop_turn", turn: params.turn }, FinishedTurn));
+        return yield* keyedWrite(
+          "TurnNotFound",
+          "TurnAlreadyFinished",
+        )(
+          onWorkspace(
+            params.id,
+            { _tag: "stop_turn", turn: params.turn, key: yield* RequestKey },
+            FinishedTurn,
+          ),
+        );
       }),
     ),
 );
@@ -550,100 +598,38 @@ const forbidden = (error: Forbidden) => failureResponse(Forbidden, error, 403);
 
 const writeMethods: ReadonlySet<string> = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 const decodeKey = Schema.decodeUnknownResult(IdempotencyKey);
-const textDecoder = new TextDecoder();
-
-/** The reply to keep for a retry: any answer below 500 whose body is all in memory. */
-const replyOf = (response: HttpServerResponse.HttpServerResponse): Option.Option<StoredReply> => {
-  if (response.status < 200 || response.status >= 500) return Option.none();
-  const { body } = response;
-  const contentType = Option.fromNullishOr(response.headers["content-type"]);
-  if (body._tag === "Empty") return Option.some({ status: response.status, contentType, body: "" });
-  if (body._tag === "Uint8Array")
-    return Option.some({
-      status: response.status,
-      contentType: Option.orElse(contentType, () => Option.some(body.contentType)),
-      body: textDecoder.decode(body.body),
-    });
-  return Option.none();
-};
-
-const replay = (reply: StoredReply) =>
-  reply.body === ""
-    ? HttpServerResponse.empty({ status: reply.status })
-    : HttpServerResponse.text(reply.body, {
-        status: reply.status,
-        contentType: Option.getOrElse(reply.contentType, () => "application/json"),
-      });
 
 /**
- * Runs a write once per key: a retry with the same body gets the first reply back, the same
- * key with another body is refused, and a key still in use is refused until its request ends.
- * A reply of 500 or more frees the key, so a retry runs the write again.
+ * A write's idempotency key for the object that makes the change: the caller's key on this
+ * method and path, with the digest of the body. Reads, and writes without a valid key, which
+ * the endpoint's own schema refuses, have none.
  */
-const idempotent = <E, R>(
-  principal: Principal,
-  request: HttpServerRequest.HttpServerRequest,
-  app: Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>,
-) =>
+const callKeyOf = (principal: Principal, request: HttpServerRequest.HttpServerRequest) =>
   Effect.gen(function* () {
-    if (!writeMethods.has(request.method)) return yield* app;
+    if (!writeMethods.has(request.method)) return Option.none<CallKey>();
     const key = decodeKey(request.headers["idempotency-key"]);
-    // A write without a valid key is refused by the endpoint's own schema.
-    if (Result.isFailure(key)) return yield* app;
-    const ledger = yield* Ledger;
+    if (Result.isFailure(key)) return Option.none<CallKey>();
     const hasher = yield* Hasher;
     const body = yield* Effect.orElseSucceed(request.text, () => "");
-    const digest = yield* hasher.sha256(body);
-    const scope: LedgerScope = {
+    return Option.some<CallKey>({
       principal,
       operation: `${request.method} ${new URL(request.url, "http://pokus").pathname}`,
       key: key.success,
-    };
-    const unavailable = (cause: Internal) =>
-      Effect.flatMap(Effect.flip(serviceFailure("not_applied", cause)), (failure) =>
-        Effect.succeed(failureResponse(ServiceFailure, failure, 500)),
-      );
-    const claim = yield* Effect.result(ledger.begin(scope, digest));
-    if (Result.isFailure(claim)) return yield* unavailable(claim.failure);
-    switch (claim.success._tag) {
-      case "replay":
-        return replay(claim.success.reply);
-      case "reused":
-        return failureResponse(
-          IdempotencyKeyReused,
-          new IdempotencyKeyReused({ key: key.success }),
-          422,
-        );
-      case "in_flight":
-        return failureResponse(
-          IdempotencyKeyInFlight,
-          new IdempotencyKeyInFlight({ key: key.success }),
-          409,
-        );
-      case "fresh":
-        break;
-    }
-    const release = Effect.ignore(ledger.release(scope));
-    const response = yield* Effect.onError(app, () => release);
-    yield* Option.match(replyOf(response), {
-      onNone: () => release,
-      onSome: (reply) =>
-        Effect.catch(ledger.finish(scope, reply), (cause) =>
-          Effect.andThen(Effect.logWarning("could not record an idempotent reply", cause), release),
-        ),
+      digest: yield* hasher.sha256(body),
     });
-    return response;
   });
 
 /**
  * Every request passes here before routing, whatever its path or method, WebSocket upgrades
- * included: Access proves who sent it, or it is refused with nothing run. Then a write runs at
- * most once per idempotency key, and the handler gets the caller as `Caller`.
+ * included: Access proves who sent it, or it is refused with nothing run. The handler gets
+ * the caller as `Caller`, and a write's idempotency key as `RequestKey`, which it passes to
+ * the object that makes the change.
  */
-const guard = HttpRouter.middleware<{ provides: Caller | Objects | ServedDeployment }>()(
+const guard = HttpRouter.middleware<{
+  provides: Caller | Objects | ServedDeployment | RequestKey;
+}>()(
   Effect.gen(function* () {
     const identity = yield* AccessIdentity;
-    const ledger = yield* Ledger;
     const hasher = yield* Hasher;
     const objects = yield* Objects;
     const deployment = yield* ServedDeployment;
@@ -656,12 +642,12 @@ const guard = HttpRouter.middleware<{ provides: Caller | Objects | ServedDeploym
             ? unauthenticated
             : forbidden(proved.failure);
         const principal = proved.success;
-        return yield* idempotent(principal, request, app).pipe(
+        const key = yield* Effect.provideService(callKeyOf(principal, request), Hasher, hasher);
+        return yield* app.pipe(
           Effect.provideService(Caller, { principal }),
           Effect.provideService(Objects, objects),
           Effect.provideService(ServedDeployment, deployment),
-          Effect.provideService(Ledger, ledger),
-          Effect.provideService(Hasher, hasher),
+          Effect.provideService(RequestKey, key),
         );
       });
   }),
@@ -678,6 +664,6 @@ const guard = HttpRouter.middleware<{ provides: Caller | Objects | ServedDeploym
 export const routes = HttpApiBuilder.layer(PokusApi).pipe(
   Layer.provide(Layer.mergeAll(WorkspacesLive, EditsLive, RunsLive, TurnsLive, ReadsLive)),
   Layer.provide(guard),
-  Layer.provide(Layer.mergeAll(ledgerOverObjects, webCryptoHasher)),
+  Layer.provide(webCryptoHasher),
   Layer.provide(HttpServer.layerServices),
 );
