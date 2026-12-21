@@ -1,5 +1,13 @@
 import type * as Cloudflare from "@alchemy.run/cloudflare";
-import { Alarm, RegistryStore, StorageFailure, WorkspaceLog } from "@pokus/server";
+import {
+  Alarm,
+  ArtifactStore,
+  contentHashOf,
+  LedgerRows,
+  RegistryStore,
+  StorageFailure,
+  WorkspaceLog,
+} from "@pokus/server";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import { Cause, DateTime, Effect, Layer, Option, Schema } from "effect";
 
@@ -108,6 +116,110 @@ export const sqliteRegistryStore = (storage: ObjectStorage) =>
                 registry,
               ),
             ),
+          ),
+      });
+    }),
+  );
+
+const ArtifactRow = Schema.Struct({ body: Schema.instanceOf(ArrayBuffer) });
+const decodeArtifactRows = Schema.decodeUnknownEffect(Schema.Array(ArtifactRow));
+
+/**
+ * A workspace's artifacts in its object's SQLite database, by SHA-256, so purging the object
+ * removes them with its log. Rows are capped at 2 MB, more than any artifact the fake
+ * runner writes; the sandboxed runner (#10) moves large artifacts out.
+ */
+export const sqliteArtifactStore = (storage: ObjectStorage) =>
+  Layer.effect(
+    ArtifactStore,
+    Effect.gen(function* () {
+      const run = yield* storageRunner;
+      yield* run(
+        "create the artifacts table",
+        storage.sql.exec(
+          "CREATE TABLE IF NOT EXISTS artifacts (hash TEXT PRIMARY KEY, body BLOB NOT NULL)",
+        ),
+      );
+      return ArtifactStore.of({
+        put: (content) =>
+          Effect.gen(function* () {
+            const hash = yield* contentHashOf(content);
+            yield* run(
+              "store an artifact",
+              storage.sql.exec(
+                "INSERT INTO artifacts (hash, body) VALUES (?, ?) ON CONFLICT (hash) DO NOTHING",
+                hash,
+                content,
+              ),
+            );
+            return hash;
+          }),
+        get: (hash) =>
+          run(
+            "read an artifact",
+            Effect.gen(function* () {
+              const cursor = yield* storage.sql.exec(
+                "SELECT body FROM artifacts WHERE hash = ?",
+                hash,
+              );
+              const rows = yield* decodeArtifactRows(yield* cursor.toArray());
+              return Option.map(Option.fromNullishOr(rows[0]), (row) => new Uint8Array(row.body));
+            }),
+          ),
+      });
+    }),
+  );
+
+const LedgerRow = Schema.Struct({ row: Schema.String });
+const decodeLedgerRows = Schema.decodeUnknownEffect(Schema.Array(LedgerRow));
+
+/** The idempotency ledger's rows in its object's SQLite database, each with its expiry. */
+export const sqliteLedgerRows = (storage: ObjectStorage) =>
+  Layer.effect(
+    LedgerRows,
+    Effect.gen(function* () {
+      const run = yield* storageRunner;
+      yield* run(
+        "create the ledger table",
+        storage.sql.exec(
+          `CREATE TABLE IF NOT EXISTS ledger (
+            id TEXT PRIMARY KEY,
+            row TEXT NOT NULL,
+            expires INTEGER NOT NULL
+          )`,
+        ),
+      );
+      return LedgerRows.of({
+        get: (id) =>
+          run(
+            "read a ledger row",
+            Effect.gen(function* () {
+              const cursor = yield* storage.sql.exec("SELECT row FROM ledger WHERE id = ?", id);
+              const rows = yield* decodeLedgerRows(yield* cursor.toArray());
+              return Option.map(Option.fromNullishOr(rows[0]), (each) => each.row);
+            }),
+          ),
+        put: (id, row, expires) =>
+          run(
+            "write a ledger row",
+            Effect.asVoid(
+              storage.sql.exec(
+                "INSERT INTO ledger (id, row, expires) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET row = excluded.row, expires = excluded.expires",
+                id,
+                row,
+                expires,
+              ),
+            ),
+          ),
+        remove: (id) =>
+          run(
+            "remove a ledger row",
+            Effect.asVoid(storage.sql.exec("DELETE FROM ledger WHERE id = ?", id)),
+          ),
+        sweep: (now) =>
+          run(
+            "sweep the ledger",
+            Effect.asVoid(storage.sql.exec("DELETE FROM ledger WHERE expires <= ?", now)),
           ),
       });
     }),

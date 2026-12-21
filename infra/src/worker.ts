@@ -1,11 +1,44 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import { apiPrefix, routes } from "@pokus/server";
+import {
+  AccessIdentity,
+  accessKeysFromTeam,
+  AccessSettings,
+  apiPrefix,
+  deploymentOf,
+  identityFor,
+  ObjectUnreachable,
+  Objects,
+  routes,
+  ServedDeployment,
+} from "@pokus/server";
+import * as Alchemy from "alchemy";
 import type { HttpEffect } from "alchemy/Http";
 import { makeExecutionMemo } from "alchemy/Runtime/ExecutionMemo";
-import { Effect } from "effect";
-import { HttpRouter } from "effect/http";
-import RegistryObject from "./registry-object.ts";
+import { RuntimeContext } from "alchemy/RuntimeContext";
+import { Cause, Config, Effect, Layer, Option, Schema } from "effect";
+import { FetchHttpClient, HttpRouter } from "effect/http";
+import LedgerObject, { ledgerName } from "./ledger-object.ts";
+import RegistryObject, { registryName } from "./registry-object.ts";
 import WorkspaceObject from "./workspace-object.ts";
+
+/**
+ * Access settings of a deployed stage, bound as secrets at deploy time. A deploy without
+ * them fails. Local stages never read them.
+ */
+const accessSettings = Config.all({
+  teamDomain: Config.String("POKUS_ACCESS_TEAM_DOMAIN"),
+  audience: Config.String("POKUS_ACCESS_AUDIENCE"),
+  ownerEmail: Config.String("POKUS_OWNER_EMAIL"),
+  automationClientId: Config.String("POKUS_AUTOMATION_CLIENT_ID"),
+}).pipe(Effect.flatMap(Schema.decodeUnknownEffect(AccessSettings)), Effect.orDie);
+
+/** Reports anything an object call throws or fails with as the object being unreachable. */
+const reaching = <E>(call: Effect.Effect<string, E>) =>
+  call.pipe(
+    Effect.catchCause((cause) =>
+      Effect.fail(new ObjectUnreachable({ reason: Cause.pretty(cause) })),
+    ),
+  );
 
 /**
  * The web app's Vite build, produced by `pnpm build` before Alchemy runs. Absolute, because
@@ -19,7 +52,8 @@ const webBuild = decodeURIComponent(new URL("../../apps/web/dist", import.meta.u
  * `/api`, and the Durable Objects holding each workspace and the registry.
  *
  * The server's routes know nothing about Cloudflare. This Worker turns them into its Effect
- * `fetch` handler. Bindings, once there are any, become the server's service Layers here.
+ * `fetch` handler and gives them what they need: how to prove who sent a request, which
+ * depends on the stage, and the objects, reached over Durable Object RPC.
  */
 export default class PokusWorker extends Cloudflare.Worker<PokusWorker>()(
   "PokusWorker",
@@ -39,14 +73,36 @@ export default class PokusWorker extends Cloudflare.Worker<PokusWorker>()(
     workersDev: false,
   },
   Effect.gen(function* () {
-    // Hosts the workspace and registry objects. No route reaches them until the server
-    // verifies Cloudflare Access on every request.
-    yield* WorkspaceObject;
-    yield* RegistryObject;
+    const workspaces = yield* WorkspaceObject;
+    const registry = yield* RegistryObject;
+    const ledger = yield* LedgerObject;
+    const deployment = deploymentOf(yield* Alchemy.Stage);
+    const settings = deployment === "local" ? Option.none() : Option.some(yield* accessSettings);
+    // Built once per isolate, so the cached signing keys outlive a request.
+    const identity = yield* Effect.provide(
+      AccessIdentity,
+      identityFor(deployment, settings, (each) => accessKeysFromTeam(each.teamDomain)).pipe(
+        Layer.provide(FetchHttpClient.layer),
+      ),
+    );
     // The constructor scope lives as long as the isolate and is never closed, so the
     // router is built per request instead and released when that request settles.
     const router = yield* makeExecutionMemo(HttpRouter.toHttpEffect(routes));
-    const fetch: HttpEffect = Effect.flatten(router);
+    const fetch: HttpEffect<RuntimeContext> = Effect.gen(function* () {
+      const runtime = yield* RuntimeContext;
+      const reach = (call: Effect.Effect<string, unknown, RuntimeContext>) =>
+        reaching(Effect.provideService(call, RuntimeContext, runtime));
+      const objects = Objects.of({
+        workspace: (id, json) => reach(workspaces.getByName(id).call(json)),
+        registry: (json) => reach(registry.getByName(registryName).call(json)),
+        ledger: (json) => reach(ledger.getByName(ledgerName).call(json)),
+      });
+      return yield* Effect.flatten(router).pipe(
+        Effect.provideService(AccessIdentity, identity),
+        Effect.provideService(Objects, objects),
+        Effect.provideService(ServedDeployment, deployment),
+      );
+    });
     return { fetch };
   }),
 ) {}
