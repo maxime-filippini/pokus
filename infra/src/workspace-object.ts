@@ -5,12 +5,14 @@ import {
   deleteEverything,
   objectAlarm,
   sqliteArtifactStore,
+  sqliteReceipts,
   sqliteWorkspaceLog,
 } from "./object-storage.ts";
 
 /**
  * What a workspace's object does, for every class that hosts one. Its storage is a SQLite
- * log, replayed whenever the object wakes, and its artifacts. The workspace's id is the
+ * log, replayed whenever the object wakes, its artifacts, and the receipts of the API's
+ * writes. The workspace's id is the
  * object's name.
  *
  * `call` takes and answers JSON text: see `WorkspaceCall` and `ObjectReply` in the server.
@@ -25,6 +27,7 @@ export const workspaceObject = Effect.gen(function* () {
       sqliteWorkspaceLog(state.storage),
       objectAlarm(state.storage),
       sqliteArtifactStore(state.storage),
+      sqliteReceipts(state.storage),
     );
     const openFresh = Effect.gen(function* () {
       const scope = yield* Scope.make();

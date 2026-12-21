@@ -2,7 +2,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { openRegistryObject, StorageFailure, WorkspacePurger } from "@pokus/server";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import { Effect, Layer } from "effect";
-import { objectAlarm, sqliteRegistryStore } from "./object-storage.ts";
+import { objectAlarm, sqliteReceipts, sqliteRegistryStore } from "./object-storage.ts";
 import WorkspaceObject from "./workspace-object.ts";
 
 /** The name of the one registry object. */
@@ -39,7 +39,12 @@ export default class RegistryObject extends Cloudflare.DurableObject<RegistryObj
       );
       const registry = yield* openRegistryObject.pipe(
         Effect.provide(
-          Layer.mergeAll(sqliteRegistryStore(state.storage), objectAlarm(state.storage), purger),
+          Layer.mergeAll(
+            sqliteRegistryStore(state.storage),
+            sqliteReceipts(state.storage),
+            objectAlarm(state.storage),
+            purger,
+          ),
         ),
         Effect.orDie,
       );

@@ -17,7 +17,6 @@ import { makeExecutionMemo } from "alchemy/Runtime/ExecutionMemo";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import { Cause, Config, Effect, Layer, Option, Schema } from "effect";
 import { FetchHttpClient, HttpRouter } from "effect/http";
-import LedgerObject, { ledgerName } from "./ledger-object.ts";
 import RegistryObject, { registryName } from "./registry-object.ts";
 import WorkspaceObject from "./workspace-object.ts";
 
@@ -75,7 +74,6 @@ export default class PokusWorker extends Cloudflare.Worker<PokusWorker>()(
   Effect.gen(function* () {
     const workspaces = yield* WorkspaceObject;
     const registry = yield* RegistryObject;
-    const ledger = yield* LedgerObject;
     const deployment = deploymentOf(yield* Alchemy.Stage);
     const settings = deployment === "local" ? Option.none() : Option.some(yield* accessSettings);
     // Built once per isolate, so the cached signing keys outlive a request.
@@ -95,7 +93,6 @@ export default class PokusWorker extends Cloudflare.Worker<PokusWorker>()(
       const objects = Objects.of({
         workspace: (id, json) => reach(workspaces.getByName(id).call(json)),
         registry: (json) => reach(registry.getByName(registryName).call(json)),
-        ledger: (json) => reach(ledger.getByName(ledgerName).call(json)),
       });
       return yield* Effect.flatten(router).pipe(
         Effect.provideService(AccessIdentity, identity),
