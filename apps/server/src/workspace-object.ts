@@ -1,5 +1,24 @@
 import {
+  ArtifactBytes,
+  ArtifactNotFound,
+  ChartResponse,
+  DatasetNotFound as ApiDatasetNotFound,
+  DatasetPreview,
+  GraphView,
+  HistoryEntry,
+  maxArtifactSize,
+  maxPageSize,
+  NodeDetail,
+  NotSettled,
+  PreviewTable,
+  RunLogView,
+  RunView,
+  WorkspaceSummary,
+} from "@pokus/contracts";
+import {
   Alarm,
+  ArtifactStore,
+  contentHashOf,
   Created,
   EditInput,
   fakeRunner,
@@ -29,10 +48,12 @@ import {
   EventNotFound,
   EventSeq,
   FinishedRun,
+  FinishedTurn,
   HistoryEvent,
   InputCycle,
   InputsMissing,
   KeyTaken,
+  latestUndoable,
   LibCodeChangedSince,
   LibModule,
   LibModuleRejected,
@@ -56,6 +77,7 @@ import {
   RunReport,
   RuntimeVersion,
   Seed,
+  servesArtifact,
   ToolCall,
   Turn,
   TurnAlreadyFinished,
@@ -70,16 +92,21 @@ import {
   WorkspaceSeedProtected,
   type Workspace,
 } from "@pokus/domain";
-import { Duration, Effect, Layer, Order, Schema, Array as Arr } from "effect";
+import { Array as Arr, Duration, Effect, Layer, Option, Order, Result, Schema } from "effect";
+import { graphOf, historyEntryOf, nodeDetailOf, runView, summaryOf } from "./views.ts";
 
 /**
  * One call to a workspace's object. Durable Object RPC carries it as JSON text, so domain
  * values cross it in their schema's JSON form and never by structured clone.
+ *
+ * Writes carry the principal behind them. Reads answer with the API's views, so the object
+ * reads its workspace once per request and only the view crosses RPC.
  */
 export const WorkspaceCall = Schema.Union([
   Schema.TaggedStruct("create", { seed: Seed, mode: AgentMode }),
   Schema.TaggedStruct("edit", { actor: Actor, input: EditInput }),
-  Schema.TaggedStruct("undo", { unit: UndoUnit, by: Principal }),
+  /** None undoes the latest unit, or changes nothing when there is none. */
+  Schema.TaggedStruct("undo", { unit: Schema.Option(UndoUnit), by: Principal }),
   Schema.TaggedStruct("redo", { by: Principal }),
   Schema.TaggedStruct("revert", { to: EventSeq, by: Principal }),
   Schema.TaggedStruct("set_mode", { mode: AgentMode }),
@@ -94,11 +121,33 @@ export const WorkspaceCall = Schema.Union([
       Schema.TaggedStruct("stop", {}),
     ]),
   }),
+  /** Stops a running turn and answers with it, finished. */
+  Schema.TaggedStruct("stop_turn", { turn: TurnId }),
   Schema.TaggedStruct("request_run", { node: NodeKey }),
+  /** Stops a run and answers with it, finished. */
   Schema.TaggedStruct("stop_run", { run: RunId }),
   Schema.TaggedStruct("receive_report", { run: RunId, report: RunReport }),
   Schema.TaggedStruct("pending", {}),
   Schema.TaggedStruct("fingerprint", {}),
+  Schema.TaggedStruct("summary", {}),
+  /** Waits up to `timeout` milliseconds for the workspace to settle. */
+  Schema.TaggedStruct("settled", {
+    timeout: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 30_000 })),
+  }),
+  Schema.TaggedStruct("node", { node: NodeKey }),
+  Schema.TaggedStruct("run_log", { run: RunId }),
+  Schema.TaggedStruct("preview", { dataset: DatasetName }),
+  Schema.TaggedStruct("chart", { node: NodeKey }),
+  Schema.TaggedStruct("artifact", { hash: ContentHash }),
+  Schema.TaggedStruct("graph", {}),
+  Schema.TaggedStruct("history", {
+    node: Schema.Option(NodeKey),
+    actor: Schema.Option(Schema.Literals(["user", "agent"])),
+    turn: Schema.Option(TurnId),
+    before: Schema.Option(EventSeq),
+    limit: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: maxPageSize })),
+  }),
+  Schema.TaggedStruct("history_event", { seq: EventSeq }),
 ]);
 export type WorkspaceCall = typeof WorkspaceCall.Type;
 
@@ -129,6 +178,9 @@ export const WorkspaceRefusal = Schema.Union([
   InputsMissing,
   RunNotFound,
   RunAlreadyFinished,
+  ApiDatasetNotFound,
+  ArtifactNotFound,
+  NotSettled,
   WorkspaceNotCreated,
   WorkspaceAlreadyCreated,
   RunnerUnavailable,
@@ -231,11 +283,67 @@ const answer = <A, I, E extends WorkspaceRefusal>(
 const nothing = Schema.Null;
 const asNull = <A, E>(effect: Effect.Effect<A, E>) => Effect.as(effect, null);
 
+/** An artifact's bytes in JSON, as base64 text. */
+export const ArtifactBytesJson = ArtifactBytes;
+
+/** One page of the history, newest first, and the event to continue before. */
+export const HistoryPageSchema = Schema.Struct({
+  items: Schema.Array(HistoryEntry),
+  next: Schema.Option(EventSeq),
+});
+
+/** What a workspace object answers from, besides its session. */
+export interface WorkspaceHost {
+  readonly id: WorkspaceId;
+  readonly session: WorkspaceSession;
+  readonly runtime: RuntimeVersion;
+  readonly artifacts: ArtifactStore["Service"];
+}
+
+const decodePreview = Schema.decodeUnknownResult(
+  Schema.fromJsonString(Schema.toCodecJson(PreviewTable)),
+);
+const textDecoder = new TextDecoder();
+
+const unreadable = (operation: string, reason: string) => new StorageFailure({ operation, reason });
+
+/** The preview of a dataset as the workspace holds it now. */
+const previewOf = ({ session, artifacts }: WorkspaceHost, dataset: DatasetName) =>
+  Effect.gen(function* () {
+    const reference = yield* Effect.catchTag(session.dataset(dataset), "DatasetNotFound", () =>
+      Effect.fail(new ApiDatasetNotFound({ dataset })),
+    );
+    const bytes = yield* artifacts.get(reference.written.preview);
+    if (Option.isNone(bytes))
+      return yield* Effect.fail(
+        unreadable("read a preview", `no artifact ${reference.written.preview}`),
+      );
+    const table = decodePreview(textDecoder.decode(bytes.value));
+    if (Result.isFailure(table))
+      return yield* Effect.fail(unreadable("read a preview", table.failure.message));
+    return {
+      dataset,
+      writer: reference.writer,
+      version: reference.written,
+      table: table.success,
+    };
+  });
+
+/** An artifact the workspace serves, by hash. */
+const artifactOf = ({ session, artifacts }: WorkspaceHost, hash: ContentHash) =>
+  Effect.gen(function* () {
+    const missing = Effect.fail(new ArtifactNotFound({ hash }));
+    if (!servesArtifact(yield* session.current, hash)) return yield* missing;
+    const bytes = yield* artifacts.get(hash);
+    if (Option.isNone(bytes) || bytes.value.byteLength > maxArtifactSize) return yield* missing;
+    return bytes.value;
+  });
+
+const findFinishedRun = (workspace: Workspace, run: RunId) =>
+  Arr.findFirst([...workspace.runs.values()].flat(), (each) => each.id === run);
+
 /** Answers one call to a workspace, as its object receives it. */
-export const handleWorkspaceCall = (
-  session: WorkspaceSession,
-  json: string,
-): Effect.Effect<string> => {
+export const handleWorkspaceCall = (host: WorkspaceHost, json: string): Effect.Effect<string> => {
   const decoded = decodeCall(json);
   if (decoded._tag === "Failure")
     return Effect.succeed(
@@ -244,6 +352,7 @@ export const handleWorkspaceCall = (
         error: encodeInvalid(new CallInvalid({ reason: decoded.failure.message })),
       }),
     );
+  const { session, runtime } = host;
   const call = decoded.success;
   switch (call._tag) {
     case "create":
@@ -251,7 +360,20 @@ export const handleWorkspaceCall = (
     case "edit":
       return answer(EditOutcomeSchema, session.edit(call.actor, call.input));
     case "undo":
-      return answer(EditOutcomeSchema, session.undo(call.unit, call.by));
+      return answer(
+        EditOutcomeSchema,
+        Effect.flatMap(
+          Option.match(call.unit, {
+            onSome: (unit) => Effect.succeed(Option.some(unit)),
+            onNone: () => Effect.map(session.current, (each) => latestUndoable(each.history)),
+          }),
+          Option.match({
+            onNone: () =>
+              Effect.succeed({ seq: Option.none(), changes: [], created: Option.none() }),
+            onSome: (unit) => session.undo(unit, call.by),
+          }),
+        ),
+      );
     case "redo":
       return answer(EditOutcomeSchema, session.redo(call.by));
     case "revert":
@@ -262,16 +384,103 @@ export const handleWorkspaceCall = (
       return answer(TurnId, session.startTurn(call.origin, call.by));
     case "change_turn":
       return answer(nothing, asNull(session.changeTurn(call.turn, call.change)));
+    case "stop_turn":
+      return answer(
+        FinishedTurn,
+        Effect.gen(function* () {
+          yield* session.changeTurn(call.turn, { _tag: "stop" });
+          const turn = Arr.findFirst(
+            (yield* session.current).turns,
+            (each) => each.id === call.turn,
+          );
+          if (Option.isSome(turn) && turn.value._tag === "finished") return turn.value;
+          return yield* Effect.fail(new TurnNotFound({ turn: call.turn }));
+        }),
+      );
     case "request_run":
       return answer(RunId, session.requestRun(call.node));
     case "stop_run":
-      return answer(nothing, asNull(session.stopRun(call.run)));
+      return answer(
+        RunView,
+        Effect.gen(function* () {
+          yield* session.stopRun(call.run);
+          const run = findFinishedRun(yield* session.current, call.run);
+          if (Option.isNone(run)) return yield* Effect.fail(new RunNotFound({ run: call.run }));
+          return runView(run.value);
+        }),
+      );
     case "receive_report":
       return answer(nothing, asNull(session.receiveReport(call.run, call.report)));
     case "pending":
       return answer(PendingSchema, session.pending);
     case "fingerprint":
       return answer(Schema.String, Effect.map(session.current, fingerprint));
+    case "summary":
+      return answer(
+        WorkspaceSummary,
+        Effect.map(session.current, (workspace) => summaryOf(host.id, workspace, runtime)),
+      );
+    case "settled":
+      return answer(
+        WorkspaceSummary,
+        Effect.flatMap(
+          session.awaitSettled(Duration.millis(call.timeout)),
+          (settled): Effect.Effect<WorkspaceSummary, NotSettled> =>
+            Result.isSuccess(settled)
+              ? Effect.succeed(summaryOf(host.id, settled.success, runtime))
+              : Effect.fail(new NotSettled({ pending: settled.failure })),
+        ),
+      );
+    case "node":
+      return answer(NodeDetail, Effect.map(session.node(call.node), nodeDetailOf));
+    case "run_log":
+      return answer(
+        RunLogView,
+        Effect.map(session.runLog(call.run), (log) => ({ run: call.run, log })),
+      );
+    case "preview":
+      return answer(DatasetPreview, previewOf(host, call.dataset));
+    case "chart":
+      return answer(
+        ChartResponse,
+        Effect.map(session.chart(call.node), (view) => ({ node: call.node, view })),
+      );
+    case "artifact":
+      return answer(ArtifactBytesJson, artifactOf(host, call.hash));
+    case "graph":
+      return answer(
+        GraphView,
+        Effect.map(session.current, (workspace) => ({ nodes: graphOf(workspace, runtime) })),
+      );
+    case "history":
+      return answer(
+        HistoryPageSchema,
+        Effect.gen(function* () {
+          const workspace = yield* session.current;
+          const page = yield* session.history({
+            filter: { node: call.node, actor: call.actor, turn: call.turn },
+            before: call.before,
+            limit: call.limit,
+          });
+          return {
+            items: page.entries.map(({ event }) => historyEntryOf(workspace, event)),
+            next: page.next,
+          };
+        }),
+      );
+    case "history_event":
+      return answer(
+        HistoryEvent,
+        Effect.flatMap(session.current, (workspace) =>
+          Option.match(
+            Arr.findFirst(workspace.history.events, (event) => event.seq === call.seq),
+            {
+              onNone: () => Effect.fail(new EventNotFound({ seq: call.seq })),
+              onSome: Effect.succeed,
+            },
+          ),
+        ),
+      );
   }
 };
 
@@ -289,7 +498,10 @@ export const localRuntimeImage = RuntimeImage.of({
   dependencies: { packages: new Map(), pyproject: emptyFile, lockfile: emptyFile },
 });
 
-/** Everything a workspace needs besides its storage and alarm, on local stages. */
+/**
+ * Everything a workspace needs besides its storage, alarm and artifact store, on local
+ * stages.
+ */
 export const localWorkspaceServices = Layer.mergeAll(
   fakeRunner({ delay: Duration.seconds(1) }),
   ulidIds,
@@ -300,21 +512,23 @@ export const localWorkspaceServices = Layer.mergeAll(
 const decodeWorkspaceId = Schema.decodeUnknownSync(WorkspaceId);
 
 /**
- * Opens the workspace an object is named after, on the log and alarm its host provides.
- * The object answers `call` with an `ObjectReply`, and runs `alarm` when its alarm fires.
+ * Opens the workspace an object is named after, on the log, alarm and artifact store its
+ * host provides. The object answers `call` with an `ObjectReply`, and runs `alarm` when its
+ * alarm fires.
  */
 export const openWorkspaceObject = (name: string) =>
   Effect.gen(function* () {
-    const session = yield* openWorkspace(decodeWorkspaceId(name)).pipe(
-      Effect.provide(localWorkspaceServices),
-    );
+    const id = decodeWorkspaceId(name);
+    const artifacts = yield* ArtifactStore;
+    const session = yield* openWorkspace(id).pipe(Effect.provide(localWorkspaceServices));
+    const host: WorkspaceHost = { id, session, runtime: localRuntimeImage.version, artifacts };
     return {
       session,
-      call: (json: string) => handleWorkspaceCall(session, json),
+      call: (json: string) => handleWorkspaceCall(host, json),
       /** A failure here fails the alarm, which the platform retries. */
       alarm: Effect.orDie(session.alarm),
     };
   });
 
 /** Node sources that script the local stage's fake runner. */
-export { Alarm, fakeSource, StorageFailure, WorkspaceLog };
+export { Alarm, ArtifactStore, contentHashOf, fakeSource, StorageFailure, WorkspaceLog };

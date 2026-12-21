@@ -7,7 +7,9 @@
   },
   "dependencies": {
     "@pokus/application": "workspace:*",
+    "@pokus/contracts": "workspace:*",
     "@pokus/domain": "workspace:*",
-    "effect": "catalog:"
+    "effect": "catalog:",
+    "jose": "catalog:"
   }
 }

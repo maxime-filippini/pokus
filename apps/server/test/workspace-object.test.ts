@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
   manualAlarm,
+  memoryArtifactStore,
   memoryPurger,
   memoryRegistryStore,
   memoryStorage,
@@ -19,7 +20,7 @@ const openOn = (storage: Effect.Success<typeof memoryStorage>, name: WorkspaceId
     const alarm = yield* manualAlarm;
     return yield* Effect.provide(
       openWorkspaceObject(name),
-      Layer.merge(memoryWorkspaceLog(storage, name), alarm.layer),
+      Layer.mergeAll(memoryWorkspaceLog(storage, name), alarm.layer, memoryArtifactStore(storage)),
     );
   });
 
@@ -87,7 +88,15 @@ describe("registry object calls", () => {
         const created = reply(
           yield* registry.call(JSON.stringify({ _tag: "create", title: " Demo ", by: "owner" })),
         );
-        expect(created).toMatchObject({ _tag: "done", value: expect.stringMatching(/^w_/) });
+        expect(created).toMatchObject({
+          _tag: "done",
+          value: {
+            _tag: "live",
+            id: expect.stringMatching(/^w_/),
+            title: "Demo",
+            createdBy: "owner",
+          },
+        });
         const listed = reply(yield* registry.call(JSON.stringify({ _tag: "list" })));
         expect(listed).toMatchObject({ _tag: "done", value: [{ _tag: "live", title: "Demo" }] });
         const taken = reply(
