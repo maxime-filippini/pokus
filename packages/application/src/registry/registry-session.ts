@@ -85,6 +85,21 @@ export const openRegistry = Effect.gen(function* () {
     restore: (id: WorkspaceId) =>
       Effect.asVoid(change((registry, at) => restoreEntry(registry, id, at))),
     /**
+     * Purges one deleted workspace whose recovery period is over, before the alarm does: its
+     * storage first, then its entry.
+     */
+    purge: (id: WorkspaceId) =>
+      locked(
+        Effect.gen(function* () {
+          const at = yield* DateTime.now;
+          const purged = yield* Effect.fromResult(
+            purgeEntry(yield* SubscriptionRef.get(state), id, at),
+          );
+          yield* purger.purge(id);
+          yield* save(purged);
+        }),
+      ),
+    /**
      * What the registry's alarm does: purges every workspace whose recovery period is over.
      * Each one's storage goes first, then its entry, so a purge that fails is retried by the
      * next alarm.

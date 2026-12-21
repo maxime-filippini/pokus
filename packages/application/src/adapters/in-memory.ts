@@ -1,5 +1,5 @@
-import { ContentHash, type WorkspaceId } from "@pokus/domain";
-import { DateTime, Effect, Layer, Option, Ref, Schema } from "effect";
+import type { ContentHash, WorkspaceId } from "@pokus/domain";
+import { DateTime, Effect, Layer, Option, Ref } from "effect";
 import {
   Alarm,
   ArtifactStore,
@@ -8,6 +8,7 @@ import {
   WorkspacePurger,
   type StoredLog,
 } from "../ports.ts";
+import { contentHashOf } from "./web-crypto-hasher.ts";
 
 /**
  * Storage that outlives the sessions opened on it, as a Durable Object's storage outlives its
@@ -52,19 +53,12 @@ export const memoryRegistryStore = (storage: MemoryStorage) =>
     save: (registry) => Ref.set(storage.registry, Option.some(registry)),
   });
 
-const decodeHash = Schema.decodeUnknownSync(ContentHash);
-
 /** Content-addressed blobs, kept in memory. */
 export const memoryArtifactStore = (storage: MemoryStorage) =>
   Layer.succeed(ArtifactStore, {
     put: (content) =>
       Effect.gen(function* () {
-        const digest = yield* Effect.promise(() =>
-          crypto.subtle.digest("SHA-256", new Uint8Array(content)),
-        );
-        const hash = decodeHash(
-          Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join(""),
-        );
+        const hash = yield* contentHashOf(content);
         yield* Ref.update(
           storage.artifacts,
           (artifacts) => new Map([...artifacts, [hash, content]]),
