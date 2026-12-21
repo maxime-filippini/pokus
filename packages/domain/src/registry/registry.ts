@@ -23,7 +23,7 @@ export const WorkspaceEntry = Schema.Union([
     deletedAt: Schema.DateTimeUtc,
     purgeAt: Schema.DateTimeUtc,
   }),
-]);
+]).annotate({ identifier: "WorkspaceEntry" });
 export type WorkspaceEntry = typeof WorkspaceEntry.Type;
 export type LiveWorkspace = Extract<WorkspaceEntry, { readonly _tag: "live" }>;
 

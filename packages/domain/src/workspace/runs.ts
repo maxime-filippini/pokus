@@ -52,7 +52,7 @@ const readables = {
 };
 
 /** What a run read, as its manifest had it. Freshness compares it with the workspace now. */
-export const RunReads = Schema.Struct(readables);
+export const RunReads = Schema.Struct(readables).annotate({ identifier: "RunReads" });
 export type RunReads = typeof RunReads.Type;
 
 /**
@@ -66,7 +66,7 @@ export const RunManifest = Schema.Struct({
   environment: RunEnvironment,
   limits: RunLimits,
   ...readables,
-});
+}).annotate({ identifier: "RunManifest" });
 export type RunManifest = typeof RunManifest.Type;
 
 /** What started a run: a change that made the node stale, a person, or an agent turn. */
@@ -74,7 +74,7 @@ export const RunTrigger = Schema.Union([
   Schema.TaggedStruct("auto", {}),
   Schema.TaggedStruct("requested", {}),
   Schema.TaggedStruct("agent", { turn: TurnId }),
-]);
+]).annotate({ identifier: "RunTrigger" });
 export type RunTrigger = typeof RunTrigger.Type;
 
 /** The names a run reports reading. Their hashes and values come from its manifest. */
@@ -91,7 +91,7 @@ export const DatasetWritten = Schema.Struct({
   size: ByteCount,
   rows: RowCount,
   preview: ContentHash,
-});
+}).annotate({ identifier: "DatasetWritten" });
 export type DatasetWritten = typeof DatasetWritten.Type;
 
 /** The columns of each dataset a chart shows. They reach the browser by reference. */
@@ -117,7 +117,7 @@ export const RunOutput = Schema.Union([
     option: Schema.Struct({ hash: ContentHash, size: ByteCount }),
     data: ChartData,
   }),
-]);
+]).annotate({ identifier: "RunOutput" });
 export type RunOutput = typeof RunOutput.Type;
 
 /**
@@ -127,7 +127,7 @@ export type RunOutput = typeof RunOutput.Type;
 export const RunLog = Schema.Struct({
   tail: Schema.String.check(Schema.isMaxLength(65_536)),
   truncated: Schema.Boolean,
-});
+}).annotate({ identifier: "RunLog" });
 export type RunLog = typeof RunLog.Type;
 
 /** Why a run failed, in a sentence. The traceback is in the log. */
@@ -171,7 +171,7 @@ export const RunOutcome = Schema.Union([
   Schema.TaggedStruct("cancelled", {
     reason: Schema.Literals(["superseded", "stopped", "lost"]),
   }),
-]);
+]).annotate({ identifier: "RunOutcome" });
 export type RunOutcome = typeof RunOutcome.Type;
 
 const runFields = {
@@ -183,7 +183,10 @@ const runFields = {
 };
 
 /** A run in flight, with the manifest it was given. */
-export const RunningRun = Schema.TaggedStruct("running", { ...runFields, manifest: RunManifest });
+export const RunningRun = Schema.TaggedStruct("running", {
+  ...runFields,
+  manifest: RunManifest,
+}).annotate({ identifier: "RunningRun" });
 export type RunningRun = typeof RunningRun.Type;
 
 /**
@@ -197,7 +200,7 @@ export const FinishedRun = Schema.TaggedStruct("finished", {
   limits: RunLimits,
   outcome: RunOutcome,
   finishedAt: Schema.DateTimeUtc,
-});
+}).annotate({ identifier: "FinishedRun" });
 export type FinishedRun = typeof FinishedRun.Type;
 
 export const Run = Schema.Union([RunningRun, FinishedRun]);

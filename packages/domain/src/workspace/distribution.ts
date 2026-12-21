@@ -35,7 +35,7 @@ export const Distribution = Schema.Union([
   Beta,
   Poisson,
   Binomial,
-]);
+]).annotate({ identifier: "Distribution" });
 export type Distribution = typeof Distribution.Type;
 export type DistributionFamily = Distribution["_tag"];
 
@@ -66,7 +66,7 @@ export const DistributionRanges = Schema.Union([
   Schema.TaggedStruct("beta", { a: RangeOf(Positive), b: RangeOf(Positive) }),
   Schema.TaggedStruct("poisson", { mean: RangeOf(NonNegative) }),
   Schema.TaggedStruct("binomial", { n: RangeOf(Count), p: RangeOf(Probability) }),
-]);
+]).annotate({ identifier: "DistributionRanges" });
 export type DistributionRanges = typeof DistributionRanges.Type;
 
 const clamp = (x: number, range: Range) => Math.min(Math.max(x, range.min), range.max);

@@ -27,7 +27,7 @@ export const NodeCode = Schema.Struct({
    * text counts as unchanged even at a new revision.
    */
   hash: ContentHash,
-});
+}).annotate({ identifier: "NodeCode" });
 export type NodeCode = typeof NodeCode.Type;
 
 /** Whether a node reruns by itself when what it read changes, or only when asked. */
@@ -45,13 +45,15 @@ export const Node = Schema.Struct({
   rebuild: RebuildPolicy,
   /** Raised limits, or none for the workspace defaults. */
   limits: Schema.Option(RunLimits),
-}).check(
-  Schema.makeFilter(({ kind, inputs }) =>
-    kind === "generator"
-      ? inputs.size === 0 || "a generator reads params only, never datasets"
-      : inputs.size > 0 || `a ${kind} must declare at least one dataset`,
-  ),
-);
+})
+  .check(
+    Schema.makeFilter(({ kind, inputs }) =>
+      kind === "generator"
+        ? inputs.size === 0 || "a generator reads params only, never datasets"
+        : inputs.size > 0 || `a ${kind} must declare at least one dataset`,
+    ),
+  )
+  .annotate({ identifier: "Node" });
 export type Node = typeof Node.Type;
 
 /** A proposed node or change breaks one of a node's rules. Nothing changed. */

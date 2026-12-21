@@ -1,0 +1,12 @@
+{
+  "name": "@pokus/contracts",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@pokus/domain": "workspace:*",
+    "effect": "catalog:"
+  }
+}

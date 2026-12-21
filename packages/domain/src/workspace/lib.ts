@@ -6,7 +6,9 @@ import { NodeCode, Revision, restoreCode, type CodeEdit } from "./nodes.ts";
  * A Python module under `lib/` that nodes import. It never runs by itself. Runs record which
  * modules they imported, so a change makes stale only the nodes that imported it.
  */
-export const LibModule = Schema.Struct({ path: LibModulePath, code: NodeCode });
+export const LibModule = Schema.Struct({ path: LibModulePath, code: NodeCode }).annotate({
+  identifier: "LibModule",
+});
 export type LibModule = typeof LibModule.Type;
 
 /** A proposed module breaks one of its rules. Nothing changed. */

@@ -140,7 +140,7 @@ export const ChangeSummary = Schema.Union([
   Schema.TaggedStruct("lib_deleted", { module: LibModulePath }),
   Schema.TaggedStruct("lib_saved", { module: LibModulePath, revision: Revision }),
   Schema.TaggedStruct("packages_changed", { changes: Schema.Array(PackageChange) }),
-]);
+]).annotate({ identifier: "ChangeSummary" });
 export type ChangeSummary = typeof ChangeSummary.Type;
 
 const sameValue = Schema.toEquivalence(ParamSettingValue);

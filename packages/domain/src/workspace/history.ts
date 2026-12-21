@@ -33,33 +33,44 @@ export const NodeChange = Schema.TaggedStruct("node", {
   key: NodeKey,
   before: Schema.Option(Node),
   after: Schema.Option(Node),
-}).check(existed<Node>("node"));
+})
+  .check(existed<Node>("node"))
+  .annotate({ identifier: "NodeChange" });
 
 /** A param before and after an event. None means it did not exist. */
 export const ParamChange = Schema.TaggedStruct("param", {
   key: ParamKey,
   before: Schema.Option(Param),
   after: Schema.Option(Param),
-}).check(existed<Param>("param"));
+})
+  .check(existed<Param>("param"))
+  .annotate({ identifier: "ParamChange" });
 
 /** A lib module before and after an event. None means it did not exist. */
 export const LibChange = Schema.TaggedStruct("lib", {
   path: LibModulePath,
   before: Schema.Option(LibModule),
   after: Schema.Option(LibModule),
-}).check(existed<LibModule>("lib module"));
+})
+  .check(existed<LibModule>("lib module"))
+  .annotate({ identifier: "LibChange" });
 
 /** The dependencies before and after an event: `pyproject.toml` and the lockfile together. */
 export const DependenciesChange = Schema.TaggedStruct("dependencies", {
   before: Dependencies,
   after: Dependencies,
-});
+}).annotate({ identifier: "DependenciesChange" });
 
 /**
  * One thing, before and after. Events store both, so the History view can show a diff and
  * undo needs nothing but the event.
  */
-export const Change = Schema.Union([NodeChange, ParamChange, LibChange, DependenciesChange]);
+export const Change = Schema.Union([
+  NodeChange,
+  ParamChange,
+  LibChange,
+  DependenciesChange,
+]).annotate({ identifier: "Change" });
 export type Change = typeof Change.Type;
 
 /** One thing an undo found changed since, by its current name. */
@@ -75,14 +86,14 @@ export type Changed = typeof Changed.Type;
 export const Actor = Schema.Union([
   Schema.TaggedStruct("user", {}),
   Schema.TaggedStruct("agent", { turn: TurnId }),
-]);
+]).annotate({ identifier: "Actor" });
 export type Actor = typeof Actor.Type;
 
 /** What one undo reverses: one edit of yours, or every edit of one agent turn. */
 export const UndoUnit = Schema.Union([
   Schema.TaggedStruct("event", { seq: EventSeq }),
   Schema.TaggedStruct("turn", { turn: TurnId }),
-]);
+]).annotate({ identifier: "UndoUnit" });
 export type UndoUnit = typeof UndoUnit.Type;
 
 const recorded = { seq: EventSeq, at: Schema.DateTimeUtc };
@@ -105,7 +116,7 @@ export const HistoryEvent = Schema.Union([
     to: EventSeq,
     changes: Schema.NonEmptyArray(Change),
   }),
-]);
+]).annotate({ identifier: "HistoryEvent" });
 export type HistoryEvent = typeof HistoryEvent.Type;
 
 /** One undoable unit and its net changes: one per thing changed, first before to last after. */
