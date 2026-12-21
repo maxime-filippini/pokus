@@ -16,3 +16,6 @@ export const apiPrefix = "/api";
  * the first route.
  */
 export const routes: Layer.Layer<never, never, HttpRouter.HttpRouter> = Layer.empty;
+
+export * from "./registry-object.ts";
+export * from "./workspace-object.ts";

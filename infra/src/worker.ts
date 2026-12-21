@@ -4,6 +4,8 @@ import type { HttpEffect } from "alchemy/Http";
 import { makeExecutionMemo } from "alchemy/Runtime/ExecutionMemo";
 import { Effect } from "effect";
 import { HttpRouter } from "effect/http";
+import RegistryObject from "./registry-object.ts";
+import WorkspaceObject from "./workspace-object.ts";
 
 /**
  * The web app's Vite build, produced by `pnpm build` before Alchemy runs. Absolute, because
@@ -13,8 +15,8 @@ import { HttpRouter } from "effect/http";
 const webBuild = decodeURIComponent(new URL("../../apps/web/dist", import.meta.url).pathname);
 
 /**
- * Cloudflare Worker hosting pokus: the web app's static build, and the server's routes under
- * `/api`.
+ * Cloudflare Worker hosting pokus: the web app's static build, the server's routes under
+ * `/api`, and the Durable Objects holding each workspace and the registry.
  *
  * The server's routes know nothing about Cloudflare. This Worker turns them into its Effect
  * `fetch` handler. Bindings, once there are any, become the server's service Layers here.
@@ -37,6 +39,10 @@ export default class PokusWorker extends Cloudflare.Worker<PokusWorker>()(
     workersDev: false,
   },
   Effect.gen(function* () {
+    // Hosts the workspace and registry objects. No route reaches them until the server
+    // verifies Cloudflare Access on every request.
+    yield* WorkspaceObject;
+    yield* RegistryObject;
     // The constructor scope lives as long as the isolate and is never closed, so the
     // router is built per request instead and released when that request settles.
     const router = yield* makeExecutionMemo(HttpRouter.toHttpEffect(routes));
