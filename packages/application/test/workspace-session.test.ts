@@ -12,7 +12,7 @@ import {
   type Workspace,
 } from "@pokus/domain";
 import { Duration, Effect, Fiber, Option, Result, Schema } from "effect";
-import { memoryStorage, type EditOutcome } from "../src/index.ts";
+import { fakeSource, memoryStorage, type EditOutcome } from "../src/index.ts";
 import { newWorkspace, open, seed, you, type Opened } from "./support.ts";
 
 const dataset = Schema.decodeUnknownSync(DatasetName);
@@ -56,11 +56,21 @@ const salesPipeline = (opened: Opened) =>
     const sales = nodeKey(
       yield* session.edit(
         you,
-        node("sales", "generator", "# fake: write sales\n# fake: param n_rows"),
+        node(
+          "sales",
+          "generator",
+          fakeSource({
+            writes: [{ dataset: "sales", columns: ["region", "amount"] }],
+            params: ["n_rows"],
+          }),
+        ),
       ),
     );
     const summary = nodeKey(
-      yield* session.edit(you, node("summary", "transform", "# fake: write summary", "sales")),
+      yield* session.edit(
+        you,
+        node("summary", "transform", fakeSource({ writes: [{ dataset: "summary" }] }), "sales"),
+      ),
     );
     return { rows, sales, summary };
   });
@@ -172,7 +182,10 @@ describe("WorkspaceSession", () => {
         Effect.gen(function* () {
           const opened = yield* newWorkspace();
           const silent = nodeKey(
-            yield* opened.session.edit(you, node("silent", "generator", "# fake: hang")),
+            yield* opened.session.edit(
+              you,
+              node("silent", "generator", fakeSource({ outcome: { _tag: "hang" } })),
+            ),
           );
           expect((yield* opened.session.pending).running).toHaveLength(1);
 
@@ -209,7 +222,7 @@ describe("WorkspaceSession", () => {
         const slow = nodeKey(
           yield* opened.session.edit(
             you,
-            node("slow", "generator", "# fake: write slow\n# fake: delay 60000"),
+            node("slow", "generator", fakeSource({ writes: [{ dataset: "slow" }], delay: 60_000 })),
           ),
         );
         const [running] = (yield* opened.session.pending).running;
@@ -228,23 +241,40 @@ describe("WorkspaceSession", () => {
     ),
   );
 
+  const salesChart = (opened: Opened, columns: readonly [string, ...string[]]) =>
+    Effect.map(
+      opened.session.edit(you, {
+        _tag: "create_node",
+        name: nodeName("sales_chart"),
+        kind: "chart",
+        inputs: new Set([dataset("sales")]),
+        source: Option.some(fakeSource({ charts: [{ dataset: "sales", columns }] })),
+      }),
+      nodeKey,
+    );
+
   it.effect("projects the payloads a chart shows", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const opened = yield* newWorkspace();
         yield* salesPipeline(opened);
-        const chart = nodeKey(
-          yield* opened.session.edit(you, {
-            _tag: "create_node",
-            name: nodeName("sales_chart"),
-            kind: "chart",
-            inputs: new Set([dataset("sales")]),
-            source: Option.some("# fake: chart sales:region,amount"),
-          }),
-        );
+        const chart = yield* salesChart(opened, ["region", "amount"]);
         yield* opened.settle;
         const view = Option.getOrThrow(yield* opened.session.chart(chart));
         expect(view.data._tag).toBe("ready");
+      }),
+    ),
+  );
+
+  it.effect("reports a column the dataset does not have as missing", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const opened = yield* newWorkspace();
+        yield* salesPipeline(opened);
+        const chart = yield* salesChart(opened, ["region", "profit"]);
+        yield* opened.settle;
+        const view = Option.getOrThrow(yield* opened.session.chart(chart));
+        expect(view.data).toMatchObject({ _tag: "column_missing", columns: ["profit"] });
       }),
     ),
   );

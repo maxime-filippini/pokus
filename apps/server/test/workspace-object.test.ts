@@ -10,7 +10,7 @@ import {
 } from "@pokus/application";
 import type { WorkspaceId } from "@pokus/domain";
 import { Effect, Layer, Result } from "effect";
-import { decodeReply, openRegistryObject, openWorkspaceObject } from "../src/index.ts";
+import { decodeReply, fakeSource, openRegistryObject, openWorkspaceObject } from "../src/index.ts";
 
 const reply = (json: string) => Result.getOrThrow(decodeReply(json));
 
@@ -53,7 +53,7 @@ describe("workspace object calls", () => {
                 name: "sales",
                 kind: "generator",
                 inputs: [],
-                source: { _tag: "Some", value: "# fake: write sales" },
+                source: { _tag: "Some", value: fakeSource({ writes: [{ dataset: "sales" }] }) },
               },
             }),
           ),

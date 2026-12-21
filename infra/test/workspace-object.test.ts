@@ -1,7 +1,7 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Test from "@alchemy.run/test/Vitest";
 import { expect } from "@effect/vitest";
-import { decodeReply } from "@pokus/server";
+import { decodeReply, fakeSource } from "@pokus/server";
 import { Effect, Result, Schedule, type Schema } from "effect";
 import ReplayWorker from "./replay-worker.ts";
 
@@ -59,8 +59,13 @@ test.provider(
           source: { _tag: "Some", value: source },
         },
       });
-      expect((yield* call(node("sales", "# fake: write sales", [])))._tag).toBe("done");
-      expect((yield* call(node("summary", "# fake: write summary", ["sales"])))._tag).toBe("done");
+      expect(
+        (yield* call(node("sales", fakeSource({ writes: [{ dataset: "sales" }] }), [])))._tag,
+      ).toBe("done");
+      expect(
+        (yield* call(node("summary", fakeSource({ writes: [{ dataset: "summary" }] }), ["sales"])))
+          ._tag,
+      ).toBe("done");
 
       // Fake runs take a second each: wait until neither is running or ready.
       yield* call({ _tag: "pending" }).pipe(

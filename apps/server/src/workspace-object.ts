@@ -3,6 +3,7 @@ import {
   Created,
   EditInput,
   fakeRunner,
+  fakeSource,
   openWorkspace,
   RunnerUnavailable,
   RuntimeImage,
@@ -314,4 +315,5 @@ export const openWorkspaceObject = (name: string) =>
     };
   });
 
-export { Alarm, StorageFailure, WorkspaceLog };
+/** Node sources that script the local stage's fake runner. */
+export { Alarm, fakeSource, StorageFailure, WorkspaceLog };
