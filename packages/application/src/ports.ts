@@ -59,6 +59,37 @@ export class RuntimeImage extends Context.Service<
   { readonly version: RuntimeVersion; readonly dependencies: Dependencies }
 >()("pokus/application/RuntimeImage") {}
 
+/**
+ * A row the host stores in the same write as a change, so that it exists exactly when the
+ * change does. The server keeps the reply to an idempotent request in one; the application
+ * only passes it to storage. `expires` is in epoch milliseconds.
+ */
+export interface Receipt {
+  readonly id: string;
+  readonly body: string;
+  readonly expires: number;
+}
+
+/** How a change makes its receipt from what it answers, or makes none. */
+export type Receipting<A> = (result: A) => Option.Option<Receipt>;
+
+/** Makes no receipt: the change is stored on its own. */
+export const noReceipt = (): Option.Option<Receipt> => Option.none();
+
+/**
+ * The receipts an object holds, beside its log or registry. `append` and `save` store a
+ * change's receipt with the change; `keep` stores one for a call that changed nothing.
+ */
+export class Receipts extends Context.Service<
+  Receipts,
+  {
+    readonly get: (id: string) => Effect.Effect<Option.Option<string>, StorageFailure>;
+    readonly keep: (receipt: Receipt) => Effect.Effect<void, StorageFailure>;
+    /** Removes every receipt that expired at or before this time. */
+    readonly sweep: (now: number) => Effect.Effect<void, StorageFailure>;
+  }
+>()("pokus/application/Receipts") {}
+
 /** One workspace's log as stored: the genesis and every event, each in its stored format. */
 export interface StoredLog {
   readonly genesis: string;
@@ -76,8 +107,11 @@ export class WorkspaceLog extends Context.Service<
     readonly load: Effect.Effect<Option.Option<StoredLog>, StorageFailure>;
     /** Starts the log with its genesis. */
     readonly create: (genesis: string) => Effect.Effect<void, StorageFailure>;
-    /** Appends one command's events, all of them or none. */
-    readonly append: (events: ReadonlyArray<string>) => Effect.Effect<void, StorageFailure>;
+    /** Appends one command's events and its receipt, if any: all of them or none. */
+    readonly append: (
+      events: ReadonlyArray<string>,
+      receipt: Option.Option<Receipt>,
+    ) => Effect.Effect<void, StorageFailure>;
   }
 >()("pokus/application/WorkspaceLog") {}
 
@@ -86,7 +120,11 @@ export class RegistryStore extends Context.Service<
   RegistryStore,
   {
     readonly load: Effect.Effect<Option.Option<string>, StorageFailure>;
-    readonly save: (registry: string) => Effect.Effect<void, StorageFailure>;
+    /** Saves the registry and the change's receipt, if any: both or neither. */
+    readonly save: (
+      registry: string,
+      receipt: Option.Option<Receipt>,
+    ) => Effect.Effect<void, StorageFailure>;
   }
 >()("pokus/application/RegistryStore") {}
 

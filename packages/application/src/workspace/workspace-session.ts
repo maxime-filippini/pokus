@@ -43,6 +43,7 @@ import {
   type DatasetWritten,
   type EventSeq,
   type FinishedRun,
+  type FinishedTurn,
   type Freshness,
   type HistoryEvent,
   type HistoryFilter,
@@ -81,10 +82,13 @@ import {
   Alarm,
   Hasher,
   Ids,
+  noReceipt,
   Runner,
   RuntimeImage,
   StorageFailure,
   WorkspaceLog,
+  type Receipt,
+  type Receipting,
   type RunJob,
 } from "../ports.ts";
 import { toCommand, type Created, type EditInput } from "./edit-input.ts";
@@ -272,13 +276,19 @@ export const openWorkspace = Effect.fn("openWorkspace")(function* (id: Workspace
     }),
   );
 
-  /** Appends the events, then makes their workspace the current one. */
-  const commit = Effect.fn("commit")(function* (applied: Applied) {
-    if (applied.events.length === 0) return applied;
+  /**
+   * Appends the events, with the change's receipt if it has one, then makes their workspace
+   * the current one. A change with no events stores only its receipt.
+   */
+  const commit = Effect.fn("commit")(function* (
+    applied: Applied,
+    receipt: Option.Option<Receipt> = Option.none(),
+  ) {
+    if (applied.events.length === 0 && Option.isNone(receipt)) return applied;
     const encoded = yield* Effect.orDie(
       Effect.forEach(applied.events, (event) => Effect.fromResult(encodeWorkspaceEvent(event))),
     );
-    yield* log.append(encoded);
+    yield* log.append(encoded, receipt);
     yield* SubscriptionRef.set(state, Option.some(applied.workspace));
     return applied;
   });
@@ -286,7 +296,23 @@ export const openWorkspace = Effect.fn("openWorkspace")(function* (id: Workspace
   /** Applies a domain transition to the current workspace and commits it. */
   const apply = <E>(transition: (workspace: Workspace) => Result.Result<Applied, E>) =>
     Effect.flatMap(current, (workspace) =>
-      Effect.flatMap(Effect.fromResult(transition(workspace)), commit),
+      Effect.flatMap(Effect.fromResult(transition(workspace)), (applied) => commit(applied)),
+    );
+
+  /**
+   * Applies a transition and commits it with the receipt made from its result, which is
+   * worked out from the change before anything is stored.
+   */
+  const settle = <A, E>(
+    transition: (workspace: Workspace) => Result.Result<Applied, E>,
+    resultOf: (applied: Applied) => A,
+    receipt: Receipting<A>,
+  ) =>
+    Effect.flatMap(current, (workspace) =>
+      Effect.flatMap(Effect.fromResult(transition(workspace)), (applied) => {
+        const result = resultOf(applied);
+        return Effect.as(commit(applied, receipt(result)), { applied, result });
+      }),
     );
 
   const rearm = Effect.fn("rearm")(function* (at: Option.Option<DateTime.Utc>) {
@@ -429,11 +455,16 @@ export const openWorkspace = Effect.fn("openWorkspace")(function* (id: Workspace
   /** Applies a transition as a change, and answers with what it did. */
   const edited = <E>(
     transition: (workspace: Workspace, at: DateTime.Utc) => Result.Result<Applied, E>,
+    receipt: Receipting<EditOutcome>,
   ) =>
     change((at) =>
       Effect.map(
-        apply((workspace) => transition(workspace, at)),
-        (applied) => outcomeOf(applied, Option.none()),
+        settle(
+          (workspace) => transition(workspace, at),
+          (applied) => outcomeOf(applied, Option.none()),
+          receipt,
+        ),
+        ({ result }) => result,
       ),
     );
 
@@ -463,38 +494,68 @@ export const openWorkspace = Effect.fn("openWorkspace")(function* (id: Workspace
       );
     }),
 
-    /** Makes one edit, by you or by the agent within its running turn. */
-    edit: (actor: Actor, input: EditInput) =>
+    /**
+     * Makes one edit, by you or by the agent within its running turn. Each write takes a
+     * `receipt`, stored with the change's events, all of them or none.
+     */
+    edit: (actor: Actor, input: EditInput, receipt: Receipting<EditOutcome> = noReceipt) =>
       change((at) =>
         Effect.gen(function* () {
           const { command, created } = yield* editServices(toCommand(yield* current, input));
-          const applied = yield* apply((workspace) =>
-            editWorkspace(workspace, { actor, at, command }),
+          const { result } = yield* settle(
+            (workspace) => editWorkspace(workspace, { actor, at, command }),
+            (applied) => outcomeOf(applied, created),
+            receipt,
           );
-          return outcomeOf(applied, created);
+          return result;
         }),
       ),
-    undo: (unit: UndoUnit, by: Principal) =>
-      edited((workspace, at) => undoWorkspace(workspace, unit, at, by)),
-    redo: (by: Principal) => edited((workspace, at) => redoWorkspace(workspace, at, by)),
-    revert: (to: EventSeq, by: Principal) =>
-      edited((workspace, at) => revertWorkspace(workspace, to, at, by)),
-    setMode: (mode: AgentMode) =>
+    undo: (unit: UndoUnit, by: Principal, receipt: Receipting<EditOutcome> = noReceipt) =>
+      edited((workspace, at) => undoWorkspace(workspace, unit, at, by), receipt),
+    redo: (by: Principal, receipt: Receipting<EditOutcome> = noReceipt) =>
+      edited((workspace, at) => redoWorkspace(workspace, at, by), receipt),
+    revert: (to: EventSeq, by: Principal, receipt: Receipting<EditOutcome> = noReceipt) =>
+      edited((workspace, at) => revertWorkspace(workspace, to, at, by), receipt),
+    setMode: (mode: AgentMode, receipt: Receipting<AgentMode> = noReceipt) =>
       change((at) =>
         Effect.map(
-          apply((workspace) => setMode(workspace, mode, at)),
-          (applied) => applied.workspace.mode,
+          settle(
+            (workspace) => setMode(workspace, mode, at),
+            (applied) => applied.workspace.mode,
+            receipt,
+          ),
+          ({ result }) => result,
         ),
       ),
 
     /** Starts an agent turn for a principal. The agent loop that drives it is not here. */
-    startTurn: (origin: TurnOrigin, by: Principal) =>
+    startTurn: (origin: TurnOrigin, by: Principal, receipt: Receipting<TurnId> = noReceipt) =>
       change((at) =>
         Effect.gen(function* () {
           const turn = yield* ids.turn;
-          yield* apply((workspace) => startWorkspaceTurn(workspace, { id: turn, origin, by, at }));
+          yield* settle(
+            (workspace) => startWorkspaceTurn(workspace, { id: turn, origin, by, at }),
+            () => turn,
+            receipt,
+          );
           return turn;
         }),
+      ),
+    /** Stops a running turn, and answers with it, finished, if it was found. */
+    stopTurn: (turn: TurnId, receipt: Receipting<Option.Option<FinishedTurn>> = noReceipt) =>
+      change((at) =>
+        Effect.map(
+          settle(
+            (workspace) => changeTurn(workspace, turn, { _tag: "stop" }, at),
+            (applied) =>
+              Arr.findFirst(
+                applied.workspace.turns,
+                (each): each is FinishedTurn => each.id === turn && each._tag === "finished",
+              ),
+            receipt,
+          ),
+          ({ result }) => result,
+        ),
       ),
     /** Records a turn's cost, a tool call, or its end; stopping it is a change too. */
     changeTurn: (turn: Parameters<typeof changeTurn>[1], turnChange: TurnChange) =>
@@ -503,12 +564,21 @@ export const openWorkspace = Effect.fn("openWorkspace")(function* (id: Workspace
       ),
 
     /** Runs a node now, pinned or not, superseding its run in flight. */
-    requestRun: (node: NodeKey) =>
+    requestRun: (node: NodeKey, receipt: Receipting<RunId> = noReceipt) =>
       change((at) =>
         Effect.gen(function* () {
           const run = yield* ids.run;
-          const applied = yield* apply((workspace) =>
-            startNodeRun(workspace, { id: run, node, trigger: { _tag: "requested" }, at, runtime }),
+          const { applied } = yield* settle(
+            (workspace) =>
+              startNodeRun(workspace, {
+                id: run,
+                node,
+                trigger: { _tag: "requested" },
+                at,
+                runtime,
+              }),
+            () => run,
+            receipt,
           );
           for (const started of Option.toArray(
             Option.fromNullishOr(applied.workspace.inFlight.get(node)),
@@ -517,10 +587,21 @@ export const openWorkspace = Effect.fn("openWorkspace")(function* (id: Workspace
           return run;
         }),
       ),
-    /** Stops a run. The node waits until you ask for a run or edit again. */
-    stopRun: (run: RunId) =>
+    /**
+     * Stops a run, and answers with it, finished, if it was found. The node waits until you
+     * ask for a run or edit again.
+     */
+    stopRun: (run: RunId, receipt: Receipting<Option.Option<FinishedRun>> = noReceipt) =>
       change((at) =>
-        Effect.asVoid(apply((workspace) => cancelNodeRun(workspace, run, "stopped", at))),
+        Effect.map(
+          settle(
+            (workspace) => cancelNodeRun(workspace, run, "stopped", at),
+            (applied) =>
+              Arr.findFirst([...applied.workspace.runs.values()].flat(), (each) => each.id === run),
+            receipt,
+          ),
+          ({ result }) => result,
+        ),
       ),
     /**
      * Records a run's report, from a runner that answers from outside. A runner reached
