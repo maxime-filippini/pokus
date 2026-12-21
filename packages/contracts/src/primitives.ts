@@ -2,10 +2,11 @@ import { Duration, Schema, SchemaTransformation } from "effect";
 
 /**
  * What every write carries in its `Idempotency-Key` header: a key the client makes up for
- * one intended change, such as a UUID. The server scopes it to the actor and the operation
- * and binds it to a digest of the payload. Sending the same key with the same payload
- * returns the first answer without repeating the change; with another payload it fails
- * with `IdempotencyKeyReused`. Repeating a change on purpose takes a new key.
+ * one change, such as a UUID, and sends again on every retry of that change. The server
+ * remembers each key per caller and per endpoint, with a fingerprint of the request body.
+ * A retry with the same body gets the first answer back, and the change is not repeated.
+ * The same key with a different body fails with `IdempotencyKeyReused`. To make the same
+ * change again on purpose, use a new key.
  */
 export const IdempotencyKey = Schema.String.check(Schema.isPattern(/^[0-9A-Za-z_-]{16,128}$/)).pipe(
   Schema.brand("IdempotencyKey"),

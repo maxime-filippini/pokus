@@ -56,7 +56,6 @@ import {
   IdempotencyKeyInFlight,
   IdempotencyKeyReused,
   NotSettled,
-  openApiDocument,
   PokusApi,
   Prompt,
   ServiceFailure,
@@ -472,22 +471,11 @@ const ReadsLive = HttpApiBuilder.group(PokusApi, "reads", (handlers) =>
     ),
 );
 
-const DiscoveryLive = HttpApiBuilder.group(PokusApi, "discovery", (handlers) =>
-  handlers.handle("openapi", () => serve("discovery.openapi", () => undefined, openApiDocument())),
-);
-
 const TestPlatform = Layer.mergeAll(HttpPlatform.layer, Etag.layer, Path.layer).pipe(
   Layer.provideMerge(FileSystem.layerNoop({})),
 );
 
-const Handlers = Layer.mergeAll(
-  WorkspacesLive,
-  EditsLive,
-  RunsLive,
-  TurnsLive,
-  ReadsLive,
-  DiscoveryLive,
-);
+const Handlers = Layer.mergeAll(WorkspacesLive, EditsLive, RunsLive, TurnsLive, ReadsLive);
 
 const allEndpoints = () => {
   const names: string[] = [];
@@ -507,7 +495,6 @@ describe("the HTTP contract", () => {
         "runs",
         "turns",
         "reads",
-        "discovery",
       ]);
 
       expect(
@@ -631,10 +618,6 @@ describe("the HTTP contract", () => {
       expect(
         yield* client.reads.historyEvent({ params: { ...workspace, seq: fx.lastSeq } }),
       ).toEqual(lastEvent);
-
-      expect(yield* client.discovery.openapi()).toEqual(
-        JSON.parse(JSON.stringify(openApiDocument())),
-      );
 
       expect([...handled].sort()).toEqual(allEndpoints());
     }).pipe(Effect.provide(Handlers), Effect.provide(TestPlatform), Effect.scoped),
@@ -834,13 +817,5 @@ describe("the edit requests", () => {
   it("cover every command the domain takes, and nothing else", () => {
     expect(tags(CommandRequest)).toEqual(tags(WorkspaceCommand));
     expect(new Set(commands.map((command) => command._tag))).toEqual(tags(CommandRequest));
-  });
-});
-
-describe("the OpenAPI document", () => {
-  it("matches the committed snapshot", async () => {
-    await expect(`${JSON.stringify(openApiDocument(), null, 2)}\n`).toMatchFileSnapshot(
-      "../openapi.json",
-    );
   });
 });

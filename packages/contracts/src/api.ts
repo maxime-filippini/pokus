@@ -18,7 +18,6 @@ import {
   HttpApiEndpoint,
   HttpApiGroup,
   HttpApiSchema,
-  OpenApi,
 } from "effect/http-api";
 import {
   AgentUnavailable,
@@ -49,7 +48,6 @@ import {
   DatasetNotFound,
   editRefused,
   NotSettled,
-  ServiceFailure,
 } from "./errors.ts";
 import { Page, pageQuery, SettleTimeout, writeHeaders } from "./primitives.ts";
 import {
@@ -293,15 +291,6 @@ export class ReadsGroup extends HttpApiGroup.make("reads").add(
   }),
 ) {}
 
-/** What a client needs to find its way around the API. */
-export class DiscoveryGroup extends HttpApiGroup.make("discovery").add(
-  /** This API as OpenAPI 3.1, generated from the same definition as the handlers. */
-  HttpApiEndpoint.get("openapi", "/openapi.json", {
-    success: Schema.Json,
-    error: [ServiceFailure],
-  }),
-) {}
-
 /**
  * The pokus HTTP API, version 1: the one way into pokus for the web app, the `pokus` CLI and
  * agents running end-to-end tests, in every stage.
@@ -312,18 +301,7 @@ export class PokusApi extends HttpApi.make("pokus")
   .add(RunsGroup)
   .add(TurnsGroup)
   .add(ReadsGroup)
-  .add(DiscoveryGroup)
-  .prefix(apiVersionPrefix)
-  .annotate(OpenApi.Title, "Pokus")
-  .annotate(OpenApi.Version, "1") {}
-
-const toJson = Schema.decodeUnknownSync(Schema.Json);
-
-/**
- * The API as an OpenAPI 3.1 document, as `GET /api/v1/openapi.json` serves it. It is plain
- * JSON by construction, so reading it as JSON cannot fail.
- */
-export const openApiDocument = (): Schema.Json => toJson(OpenApi.fromApi(PokusApi));
+  .prefix(apiVersionPrefix) {}
 
 /**
  * A typed client of the API, for the CLI, the web app and end-to-end tests. It needs an
