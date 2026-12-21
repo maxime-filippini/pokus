@@ -31,6 +31,7 @@ export {
   ParamName,
   ParamSetting,
   ParamValue,
+  Principal,
   RebuildPolicy,
   Revision,
   RunId,

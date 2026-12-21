@@ -15,6 +15,7 @@ import {
   NodeName,
   Param,
   ParamKey,
+  Principal,
   RebuildPolicy,
   RunId,
   RunLog,
@@ -196,6 +197,8 @@ export const HistoryEntry = Schema.Struct({
   kind: Schema.Literals(["edit", "undo", "redo", "revert"]),
   /** Undo, redo and revert are always yours. */
   actor: Actor,
+  /** The principal behind it: an agent edit's is whoever started its turn. */
+  by: Principal,
   /** What an undo or redo reversed. */
   unit: Schema.Option(UndoUnit),
   /** Where a revert went back to. */

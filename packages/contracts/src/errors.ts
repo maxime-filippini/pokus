@@ -174,12 +174,34 @@ export class NotSettled extends Schema.TaggedError<NotSettled>()(
   { httpApiStatus: 408 },
 ) {}
 
+/**
+ * The request carries no valid Cloudflare Access proof: none at all, or one that is expired,
+ * signed by another key, or meant for another application. Nothing ran. Sign in again, or
+ * check the service token.
+ */
+export class Unauthenticated extends Schema.TaggedError<Unauthenticated>()(
+  "Unauthenticated",
+  {},
+  { httpApiStatus: 401 },
+) {}
+
+/**
+ * The caller may not do this. `identity`: Access let in someone pokus does not know.
+ * `operation`: this caller may not use this operation on this stage, such as automation
+ * deleting a workspace in production. Nothing changed.
+ */
+export class Forbidden extends Schema.TaggedError<Forbidden>()(
+  "Forbidden",
+  { reason: Schema.Literals(["identity", "operation"]) },
+  { httpApiStatus: 403 },
+) {}
+
 /** What any request can fail with, whatever it asks. */
-export const anyRequest = [ServiceFailure] as const;
+export const anyRequest = [ServiceFailure, Unauthenticated, Forbidden] as const;
 
 /** What any request about one workspace can fail with. */
 export const anyWorkspaceRequest = [
-  ServiceFailure,
+  ...anyRequest,
   ApiWorkspaceNotFound,
   ApiWorkspaceDeleted,
 ] as const;
