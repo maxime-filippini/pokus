@@ -4,7 +4,7 @@ Owner: the repository owner. Reviewed at the commit that adds this file. Evidenc
 
 - the contract: `packages/contracts/src/api.ts`;
 - the rules: `apps/server/src/access.ts`, `apps/server/src/authorization.ts` and `apps/server/src/api.ts`;
-- the tests: `apps/server/test/access.test.ts`, `apps/server/test/api.test.ts`, `apps/server/test/ledger.test.ts` and `infra/test/worker.test.ts`.
+- the tests: `apps/server/test/access.test.ts`, `apps/server/test/api.test.ts`, `apps/server/test/workspace-object.test.ts`, `packages/application/test/receipts.test.ts` and `infra/test/worker.test.ts`.
 
 Operations not listed here are denied.
 
@@ -17,11 +17,11 @@ Any other valid token gets 403 `Forbidden(identity)`. A missing, expired, not-ye
 
 Automation reaches only the workspaces it created, which are recorded as `createdBy: automation`. To automation, any other workspace answers 404, as though it did not exist. Every write records the principal that made it, and the history shows it as `by`.
 
-Every write takes an `Idempotency-Key`. Keys are kept for 24 hours, separately for each principal and each `METHOD path`:
+Every write takes an `Idempotency-Key`. Keys are kept for 24 hours, separately for each principal and each `METHOD path`, in the object that makes the change, and in the same storage write as the change:
 
-- a retry with the same body gets the first reply back;
+- a retry with the same body gets the first reply back, even if the first reply was lost on its way;
 - the same key with another body gets 422;
-- a key whose request is still running gets 409.
+- a retry sent while the first request still runs waits for it, and gets its reply.
 
 All data is synthetic: generated tables, their previews and charts.
 
@@ -57,12 +57,12 @@ All data is synthetic: generated tables, their previews and charts.
 
 ## Data lifecycle
 
-| Data set and owner                 | Fields collected and purpose                                                                           | Store and retention                                                                     | Deletion, export and audit                                                                                                             | Backup and recovery                                                                    |
-| ---------------------------------- | ------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| Workspace log and artifacts, owner | Edits, runs, turns and the principal behind each write. Synthetic previews, chart options and payloads | The workspace's Durable Object SQLite database. Kept while live and 7 days after delete | Purged by the registry alarm, or on request, once the 7 days are up; the object's whole storage is removed. History is the audit trail | None beyond Durable Object durability. Loss tolerance: whole workspace. No restore yet |
-| Registry, owner                    | Workspace titles, status, creator and deletion time                                                    | The registry object's SQLite database. Purged entries are removed                       | Delete, restore and purge as above                                                                                                     | As above                                                                               |
-| Idempotency ledger, per principal  | Principal, operation, key, body digest and the stored reply (which can include workspace content)      | The ledger object's SQLite database. 24 hours, swept on use                             | Expires by itself                                                                                                                      | Not backed up. Loss only weakens retry deduplication                                   |
-| Access signing keys                | The team's public keys                                                                                 | Isolate memory                                                                          | Refetched for an unknown key, at most once every 30 s                                                                                  | Refetched on restart                                                                   |
+| Data set and owner                      | Fields collected and purpose                                                                           | Store and retention                                                                                  | Deletion, export and audit                                                                                                             | Backup and recovery                                                                    |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| Workspace log and artifacts, owner      | Edits, runs, turns and the principal behind each write. Synthetic previews, chart options and payloads | The workspace's Durable Object SQLite database. Kept while live and 7 days after delete              | Purged by the registry alarm, or on request, once the 7 days are up; the object's whole storage is removed. History is the audit trail | None beyond Durable Object durability. Loss tolerance: whole workspace. No restore yet |
+| Registry, owner                         | Workspace titles, status, creator and deletion time                                                    | The registry object's SQLite database. Purged entries are removed                                    | Delete, restore and purge as above                                                                                                     | As above                                                                               |
+| Receipts of keyed writes, per principal | Principal, operation, key, body digest and the object's reply (which can include workspace content)    | The SQLite database of the workspace or registry object that made the change. 24 hours, swept on use | Expires by itself, and goes with the workspace when it is purged                                                                       | As the object's storage. Loss only weakens retry deduplication                         |
+| Access signing keys                     | The team's public keys                                                                                 | Isolate memory                                                                                       | Refetched for an unknown key, at most once every 30 s                                                                                  | Refetched on restart                                                                   |
 
 ## Before exposure
 
@@ -77,7 +77,7 @@ All data is synthetic: generated tables, their previews and charts.
   - another identity (403, access.test);
   - automation reaching the owner's workspace (404, api.test);
   - destructive operations in production (403, api.test);
-  - replay and conflicting keys (api.test, ledger.test).
+  - replay, conflicting keys, duplicates sent together and a lost reply (api.test, workspace-object.test, receipts.test).
   - Prompt injection has no surface until the agent loop exists.
-- Partial failure. If the registry entry is written but the workspace object's log cannot be created, the workspace is listed but has no log. If a workspace write lands but its reply is lost, the key is released, and a retry may apply the write twice. [Decision 0002](decisions/0002-headless-http-api.md) records both risks.
+- Partial failure. A change and its receipt are stored together or not at all, so a write whose reply is lost is never applied twice. If the registry entry is written but the workspace object's log cannot be created, the workspace is listed with no log until the client retries with the same key, which finishes the creation. [Decision 0002](decisions/0002-headless-http-api.md) records what remains.
 - The global middleware checks every request, a WebSocket upgrade included. No WebSocket route exists yet.

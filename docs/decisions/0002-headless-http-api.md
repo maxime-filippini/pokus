@@ -25,18 +25,21 @@ Pokus is built headless first: the application layer, the objects and the API co
   - Turns record the principal that started them, and the turn's agent edits take it.
   - The registry records `createdBy`.
   - Stored events are format version 2. Version 1 rows decode as the owner's, which is who made them.
-- **Idempotency is per principal and operation.** Every write takes an `Idempotency-Key`. The ledger is one Durable Object that handles one call at a time. For 24 hours, it stores the principal, the `METHOD path`, the key, the SHA-256 of the body and the reply:
-  - a retry with the same body gets the stored reply, refusals (4xx) included;
+- **Idempotency is per principal and operation, and atomic with the change.** Every write takes an `Idempotency-Key`. The Worker hashes the body and passes the principal, the `METHOD path`, the key and the SHA-256 to the object that makes the change: the workspace's object, or the registry's. That object keeps a receipt with its reply for 24 hours:
+  - the application's sessions make the receipt from the change's result, and storage writes it in the same SQLite transaction as the change's events or the saved registry, so a change never exists without its reply;
+  - a retry with the same body gets the stored reply, refusals (4xx) included, even when the first reply was lost on its way back;
   - the same key with another body gets 422;
-  - a key whose request is still running gets 409 until it finishes, or until its one-minute lease lapses;
-  - a 5xx reply or a handler failure releases the key, so the client can retry.
+  - keyed writes run one at a time in each object, so a duplicate sent while the first runs waits for it and gets its reply;
+  - a transient refusal (storage, the runner, a workspace whose log is missing) keeps nothing, so a retry runs again.
+
+A separate ledger object was tried first and rejected: its key and the change were two writes in two objects, so a reply lost after the change let a retry apply it twice.
 
 ## Consequences
 
 - Agents get the UI's whole surface with no second interface to secure, but every new endpoint needs a row in [the access matrix](../access-matrix.md) and an entry in `Operation`, and the code does not compile until it has one.
 - A deployed stage needs an Access application, the owner's email and one service token. Each of these, and the stage itself, needs the owner's approval first.
+- The application's write operations take a receipt, and its storage ports write it with the change. Keys stay an HTTP concern: the application never reads a receipt.
 - Known gaps:
-  - If a workspace write lands but its reply is lost, the key is released, and a retry applies the write again. Most edits refuse to repeat (a node that already exists, a workspace already deleted), but undo and redo do not. Revisit if this happens in practice: the workspace object would then record keys itself.
-  - If the registry entry is written but the workspace object cannot create its log, the workspace is listed with no log. Revisit with the first remote stage.
-  - The one ledger object serializes every write across workspaces. That is enough for one owner and their agents. Shard it by principal if it becomes a bottleneck.
+  - Creating a workspace touches two objects: the registry's entry, then the workspace's log. The registry keeps the key, and a retry finishes the creation. Until a client retries, a workspace whose log could not be created is listed with no log.
+  - The Worker checks authorization and the workspace's status before the object sees the key. A retry after the workspace was deleted gets `WorkspaceDeleted`, not the stored reply. Nothing is applied twice.
 - `turns.start` answers `AgentUnavailable` until the agent loop (#12) exists.
