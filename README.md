@@ -93,10 +93,10 @@ Croatian for "experiment". A personal, agent-driven workbench for generating syn
 
 ## Stack
 
-- **App:** TypeScript + Effect on Cloudflare: Worker, Durable Objects and R2, deployed with Alchemy.
+- **App:** TypeScript + Effect on Cloudflare: Worker, Durable Objects and R2, deployed with Alchemy. One HTTP API under `/api/v1` serves the web app and agents alike, through the typed client in `packages/contracts` ([decision 0002](docs/decisions/0002-headless-http-api.md)).
 - **Frontend:** `effect/ui` (experimental, part of `effect` since 4.2) as an SPA served by the Worker. CodeMirror 6 and ECharts are hosted through `Mount.makeStream`: CodeMirror owns the live text, and the model holds revisions only.
 - **Sprites at runtime:** `@distilled.cloud/fly-io/sprites`, plus a raw `POST /sprites/{name}/fork`, which the SDK lacks. Its `execCommand` is buffered, so long runs go through the worker service and its logs.
-- **Access:** Cloudflare Access with an allowlist of just your email. The Worker checks the Access JWT on every request and on the WebSocket upgrade.
+- **Access:** Cloudflare Access lets in just your email, and one service token per stage for automation. The Worker verifies the Access JWT on every request, the WebSocket upgrade included. Automation reaches only the workspaces it created and may not delete, restore or purge in production. Every write records who made it. [The access matrix](docs/access-matrix.md) lists each operation.
 
 ## Export and testing
 
