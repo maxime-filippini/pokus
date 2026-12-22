@@ -36,6 +36,9 @@ catalogs:
     happy-dom:
       specifier: 21.0.4
       version: 21.0.4
+    jose:
+      specifier: 6.3.1
+      version: 6.3.1
     oxfmt:
       specifier: 0.83.0
       version: 0.83.0
@@ -93,12 +96,18 @@ importers:
       '@pokus/application':
         specifier: workspace:*
         version: link:../../packages/application
+      '@pokus/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
       '@pokus/domain':
         specifier: workspace:*
         version: link:../../packages/domain
       effect:
         specifier: 'catalog:'
         version: 4.2.1
+      jose:
+        specifier: 'catalog:'
+        version: 6.3.1
 
   apps/web:
     dependencies:
@@ -1338,6 +1347,9 @@ packages:
     resolution: {integrity: sha512-tFm+GaLBgo6o0awHnvHaNoraVo27qJ+2tZEtZ+cIa08hXbeitrxAJajLI05hsUy/2/YTKcUjQYzHe5mCcraLBw==}
     engines: {node: '>=20.0.0'}
 
+  jose@6.3.1:
+    resolution: {integrity: sha512-mk93iX+xGxYGLrE4ClUZQ7ejfBIr6BO8ZZJ0/sFHlMAA1lJJRkVTN1eOOf+OWHvX6d0yEAixxyPOE7P6oZhOEg==}
+
   lightningcss-android-arm64@1.33.0:
     resolution: {integrity: sha512-gEpRTalKdosp4Bb8qWtc2iOgE5SeIHlpS1up9bFq2wAyYhl1UdTObYiHe98zEM9SQvSoqQZ1IQD0JNpg3Ml5pg==}
     engines: {node: '>= 12.0.0'}
@@ -2452,6 +2464,8 @@ snapshots:
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
+
+  jose@6.3.1: {}
 
   lightningcss-android-arm64@1.33.0:
     optional: true

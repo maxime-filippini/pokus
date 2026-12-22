@@ -47,7 +47,7 @@ const dataset = Schema.decodeUnknownSync(DatasetName);
 const hash = (digit: string) => Schema.decodeUnknownSync(ContentHash)(digit.repeat(64));
 const runtime = Schema.decodeUnknownSync(RuntimeVersion)("2026.12.1");
 const nRows = Schema.decodeUnknownSync(ParamName)("n_rows");
-const you: Actor = { _tag: "user" };
+const you: Actor = { _tag: "user", by: "owner" };
 
 const genesis: WorkspaceGenesis = {
   seed: Schema.decodeUnknownSync(Param)({
@@ -255,7 +255,7 @@ describe("edits and runs", () => {
     expect(readyToRun(changed.workspace, runtime)).toEqual([nodeKey("gen")]);
     const rerun = finish(start(changed, "gen", "gen2"), "gen2", wrote("orders", "2"));
     const undone = step(rerun, (workspace) =>
-      undoWorkspace(workspace, Option.getOrThrow(latestUndoable(workspace.history)), at),
+      undoWorkspace(workspace, Option.getOrThrow(latestUndoable(workspace.history)), at, "owner"),
     );
     expect(freshnessOf(undone, "gen")).toEqual(Result.succeed("stale"));
     const reused = step(undone, (workspace) => reuseRun(workspace, nodeKey("gen"), at, runtime));
@@ -267,7 +267,7 @@ describe("edits and runs", () => {
     const deleted = edit(generated, { _tag: "delete_node", node: nodeKey("gen") });
     expect(datasetsNow(deleted.workspace).size).toBe(0);
     const restored = step(deleted, (workspace) =>
-      undoWorkspace(workspace, Option.getOrThrow(latestUndoable(workspace.history)), at),
+      undoWorkspace(workspace, Option.getOrThrow(latestUndoable(workspace.history)), at, "owner"),
     );
     expect(restored.workspace.writers.get(dataset("orders"))).toBe(nodeKey("gen"));
     expect(freshnessOf(restored, "gen")).toEqual(Result.succeed("fresh"));
@@ -276,7 +276,7 @@ describe("edits and runs", () => {
 
 describe("the agent's runs", () => {
   const turn = step(generated, (workspace) =>
-    startWorkspaceTurn(workspace, { id: turnId("a"), origin: { _tag: "chat" }, at }),
+    startWorkspaceTurn(workspace, { by: "owner", id: turnId("a"), origin: { _tag: "chat" }, at }),
   );
   const agent: RunTrigger = { _tag: "agent", turn: turnId("a") };
 
@@ -367,7 +367,7 @@ describe("replay of random sequences", () => {
       () =>
         Option.match(latestUndoable(workspace.history), {
           onNone: () => Result.fail("nothing to undo"),
-          onSome: (unit) => undoWorkspace(workspace, unit, at),
+          onSome: (unit) => undoWorkspace(workspace, unit, at, "owner"),
         }),
       () =>
         someNode === undefined
@@ -399,6 +399,7 @@ describe("replay of random sequences", () => {
       () =>
         agentTurn === undefined
           ? startWorkspaceTurn(workspace, {
+              by: "owner",
               id: turnId(`turn${index}`),
               origin: { _tag: "chat" },
               at,

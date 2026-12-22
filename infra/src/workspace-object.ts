@@ -1,11 +1,19 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { openWorkspaceObject } from "@pokus/server";
 import { Effect, Exit, Layer, Ref, Scope } from "effect";
-import { deleteEverything, objectAlarm, sqliteWorkspaceLog } from "./object-storage.ts";
+import {
+  deleteEverything,
+  objectAlarm,
+  sqliteArtifactStore,
+  sqliteReceipts,
+  sqliteWorkspaceLog,
+} from "./object-storage.ts";
 
 /**
  * What a workspace's object does, for every class that hosts one. Its storage is a SQLite
- * log, replayed whenever the object wakes. The workspace's id is the object's name.
+ * log, replayed whenever the object wakes, its artifacts, and the receipts of the API's
+ * writes. The workspace's id is the
+ * object's name.
  *
  * `call` takes and answers JSON text: see `WorkspaceCall` and `ObjectReply` in the server.
  * `purge` deletes everything the object stored and starts it over, empty.
@@ -15,7 +23,12 @@ export const workspaceObject = Effect.gen(function* () {
   return Effect.gen(function* () {
     const name = state.id.name;
     if (name === undefined) return yield* Effect.die("a workspace object is reached by its name");
-    const storage = Layer.mergeAll(sqliteWorkspaceLog(state.storage), objectAlarm(state.storage));
+    const storage = Layer.mergeAll(
+      sqliteWorkspaceLog(state.storage),
+      objectAlarm(state.storage),
+      sqliteArtifactStore(state.storage),
+      sqliteReceipts(state.storage),
+    );
     const openFresh = Effect.gen(function* () {
       const scope = yield* Scope.make();
       const object = yield* openWorkspaceObject(name).pipe(

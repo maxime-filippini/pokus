@@ -128,7 +128,10 @@ const step = <E>(_before: Workspace, applied: Result.Result<Applied, E>): Worksp
   Result.getOrThrow(applied).workspace;
 
 const edit = (workspace: Workspace, minute: number, command: WorkspaceCommand) =>
-  step(workspace, editWorkspace(workspace, { actor: { _tag: "user" }, at: at(minute), command }));
+  step(
+    workspace,
+    editWorkspace(workspace, { actor: { _tag: "user", by: "owner" }, at: at(minute), command }),
+  );
 
 const run = (workspace: Workspace, minute: number, node: string, report: RunReport) => {
   const started = step(
@@ -175,7 +178,12 @@ const built = (() => {
   );
   workspace = step(
     workspace,
-    startWorkspaceTurn(workspace, { id: turnId("ask"), origin: { _tag: "chat" }, at: at(13) }),
+    startWorkspaceTurn(workspace, {
+      by: "owner",
+      id: turnId("ask"),
+      origin: { _tag: "chat" },
+      at: at(13),
+    }),
   );
   workspace = step(
     workspace,
@@ -225,6 +233,7 @@ export const liveEntry: WorkspaceEntry = {
   id: workspaceId,
   title: Schema.decodeUnknownSync(WorkspaceTitle)("Retail demo"),
   createdAt: at(0),
+  createdBy: "owner",
 };
 
 export const deletedEntry: WorkspaceEntry = {
@@ -232,6 +241,7 @@ export const deletedEntry: WorkspaceEntry = {
   id: otherWorkspaceId,
   title: Schema.decodeUnknownSync(WorkspaceTitle)("Old experiment"),
   createdAt: at(0),
+  createdBy: "owner",
   deletedAt: at(30),
   purgeAt: DateTime.add(at(30), { days: 7 }),
 };

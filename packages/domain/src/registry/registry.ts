@@ -1,4 +1,5 @@
 import { Array, DateTime, Duration, Option, Order, Result, Schema } from "effect";
+import { RecordedPrincipal, type Principal } from "../principal.ts";
 import { WorkspaceId } from "../workspace/names.ts";
 
 /** A workspace's display name: free text, trimmed, 1 to 80 characters. */
@@ -10,7 +11,13 @@ export type WorkspaceTitle = typeof WorkspaceTitle.Type;
 /** How long a deleted workspace can be restored before it is purged for good. */
 export const recoveryPeriod = Duration.days(7);
 
-const entryFields = { id: WorkspaceId, title: WorkspaceTitle, createdAt: Schema.DateTimeUtc };
+const entryFields = {
+  id: WorkspaceId,
+  title: WorkspaceTitle,
+  createdAt: Schema.DateTimeUtc,
+  /** The principal that created it. Automation reaches only the workspaces it created. */
+  createdBy: RecordedPrincipal,
+};
 
 /**
  * One workspace in the registry. A deleted one keeps its Durable Object and R2 objects until
@@ -120,6 +127,7 @@ export interface NewEntry {
   readonly id: WorkspaceId;
   readonly title: WorkspaceTitle;
   readonly at: DateTime.Utc;
+  readonly by: Principal;
 }
 
 /**
@@ -135,7 +143,13 @@ export const createEntry = (
     if (registry.has(entry.id))
       return yield* Result.fail(new WorkspaceIdTaken({ workspace: entry.id }));
     yield* titleFree(registry, entry.title, Option.none());
-    return put(registry, { _tag: "live", id: entry.id, title: entry.title, createdAt: entry.at });
+    return put(registry, {
+      _tag: "live",
+      id: entry.id,
+      title: entry.title,
+      createdAt: entry.at,
+      createdBy: entry.by,
+    });
   });
 
 export const renameEntry = (
@@ -190,6 +204,7 @@ export const restoreEntry = (
       id: entry.id,
       title: entry.title,
       createdAt: entry.createdAt,
+      createdBy: entry.createdBy,
     });
   });
 

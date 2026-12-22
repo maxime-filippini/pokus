@@ -68,7 +68,7 @@ const bytes = Schema.decodeUnknownSync(ByteCount);
 const localDate = Schema.decodeUnknownSync(LocalDate);
 const runtime = Schema.decodeUnknownSync(RuntimeVersion)("2026.12.1");
 const nRows = Schema.decodeUnknownSync(ParamName)("n_rows");
-const you: Actor = { _tag: "user" };
+const you: Actor = { _tag: "user", by: "owner" };
 const log = { tail: "Traceback …\n", truncated: true };
 
 const genesis: WorkspaceGenesis = {
@@ -200,6 +200,7 @@ const steps: ReadonlyArray<(logged: Logged) => Logged> = [
   (logged) =>
     then(logged, (workspace) =>
       startWorkspaceTurn(workspace, {
+        by: "owner",
         id: turnId,
         origin: { _tag: "inline", node: nodeKey("gen") },
         at,
@@ -240,7 +241,7 @@ const steps: ReadonlyArray<(logged: Logged) => Logged> = [
   (logged) => run(logged, "gen", "gen2", orders("2")),
   (logged) =>
     then(logged, (workspace) =>
-      undoWorkspace(workspace, Option.getOrThrow(latestUndoable(workspace.history)), at),
+      undoWorkspace(workspace, Option.getOrThrow(latestUndoable(workspace.history)), at, "owner"),
     ),
   (logged) => then(logged, (workspace) => reuseRun(workspace, nodeKey("gen"), at, runtime)),
   (logged) =>
@@ -256,7 +257,7 @@ const steps: ReadonlyArray<(logged: Logged) => Logged> = [
   (logged) => then(logged, (workspace) => cancelNodeRun(workspace, runId("gen3"), "lost", at)),
   (logged) =>
     then(logged, (workspace) =>
-      revertWorkspace(workspace, Schema.decodeUnknownSync(EventSeq)(2), at),
+      revertWorkspace(workspace, Schema.decodeUnknownSync(EventSeq)(2), at, "owner"),
     ),
 ];
 
@@ -283,7 +284,7 @@ describe("stored formats", () => {
   it("stores the genesis and every event as JSON that replays to the same workspace", () => {
     const storedGenesis = Result.getOrThrow(encodeGenesis(genesis));
     const storedEvents = full.events.map((event) => Result.getOrThrow(encodeWorkspaceEvent(event)));
-    expect(storedEvents.every((json) => JSON.parse(json).version === 1)).toBe(true);
+    expect(storedEvents.every((json) => JSON.parse(json).version === 2)).toBe(true);
     const restored = replayWorkspace(
       Result.getOrThrow(decodeGenesis(storedGenesis)),
       storedEvents.map((json) => Result.getOrThrow(decodeWorkspaceEvent(json))),
@@ -296,6 +297,7 @@ describe("stored formats", () => {
     const registry = Result.getOrThrow(
       Result.flatMap(
         createEntry(emptyRegistry, {
+          by: "owner",
           id,
           title: Schema.decodeUnknownSync(WorkspaceTitle)("Sales"),
           at,
@@ -307,6 +309,32 @@ describe("stored formats", () => {
     expect(decodeRegistry(stored)).toEqual(Result.succeed(registry));
   });
 
+  it("reads version 1 rows, which predate principals, as the owner's", () => {
+    /** The same row as version 1 wrote it: no principal anywhere. */
+    const v1 = (json: string) =>
+      json
+        .replace('"version":2', '"version":1')
+        .replaceAll(/,?"(?:by|createdBy)":"owner"/g, "")
+        .replaceAll("{,", "{");
+    const storedEvents = full.events.map((event) => Result.getOrThrow(encodeWorkspaceEvent(event)));
+    expect(storedEvents.some((json) => json.includes('"by":"owner"'))).toBe(true);
+    const restored = storedEvents.map((json) => Result.getOrThrow(decodeWorkspaceEvent(v1(json))));
+    expect(restored).toEqual(full.events);
+
+    const id = Schema.decodeUnknownSync(WorkspaceId)(`w_${hex("old")}`);
+    const registry = Result.getOrThrow(
+      createEntry(emptyRegistry, {
+        by: "owner",
+        id,
+        title: Schema.decodeUnknownSync(WorkspaceTitle)("Old"),
+        at,
+      }),
+    );
+    const stored = Result.getOrThrow(encodeRegistry(registry));
+    expect(stored).toContain('"createdBy":"owner"');
+    expect(decodeRegistry(v1(stored))).toEqual(Result.succeed(registry));
+  });
+
   it("refuses a row of an unknown version, or one that isn't a stored event", () => {
     const stored = JSON.parse(
       Result.getOrThrow(encodeWorkspaceEvent(Option.getOrThrow(Array.head(full.events)))),
@@ -315,7 +343,7 @@ describe("stored formats", () => {
       Result.getFailure(decodeWorkspaceEvent(json)).pipe(
         Option.map((error) => [error._tag, error.shape]),
       );
-    expect(tagOf(JSON.stringify({ ...stored, version: 2 }))).toEqual(
+    expect(tagOf(JSON.stringify({ ...stored, version: 3 }))).toEqual(
       Option.some(["StoredFormatInvalid", "workspace_event"]),
     );
     expect(tagOf("not json")).toEqual(Option.some(["StoredFormatInvalid", "workspace_event"]));

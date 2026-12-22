@@ -24,8 +24,8 @@ const tagOf = <E extends { readonly _tag: string }>(result: Result.Result<unknow
   Result.getFailure(result).pipe(Option.map((error) => error._tag));
 
 const two: Registry = [
-  { id: id("sales"), title: title("Sales demo"), at: at(1) },
-  { id: id("churn"), title: title("Churn model"), at: at(2) },
+  { id: id("sales"), title: title("Sales demo"), at: at(1), by: "owner" as const },
+  { id: id("churn"), title: title("Churn model"), at: at(2), by: "owner" as const },
 ].reduce((registry, entry) => Result.getOrThrow(createEntry(registry, entry)), emptyRegistry);
 
 const deleted = Result.getOrThrow(deleteEntry(two, id("sales"), "Sales demo", at(10)));
@@ -43,7 +43,9 @@ describe("the workspace registry", () => {
 
   it("refuses a title another live workspace has", () => {
     expect(
-      tagOf(createEntry(two, { id: id("other"), title: title("Sales demo"), at: at(3) })),
+      tagOf(
+        createEntry(two, { by: "owner", id: id("other"), title: title("Sales demo"), at: at(3) }),
+      ),
     ).toEqual(Option.some("TitleTaken"));
     expect(tagOf(renameEntry(two, id("churn"), title("Sales demo")))).toEqual(
       Option.some("TitleTaken"),

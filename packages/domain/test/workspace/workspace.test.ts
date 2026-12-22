@@ -55,7 +55,7 @@ const genesis: WorkspaceGenesis = {
   mode: "manual",
 };
 
-const you: Actor = { _tag: "user" };
+const you: Actor = { _tag: "user", by: "owner" };
 const agent = (name: string): Actor => ({ _tag: "agent", turn: turnId(name) });
 
 const createNode = (name: string, kind: "generator" | "transform", ...inputs: string[]) =>
@@ -231,7 +231,7 @@ describe("dependencies", () => {
 
 describe("turns and locks", () => {
   const started = step(pipeline, (workspace) =>
-    startWorkspaceTurn(workspace, { id: turnId("a"), origin: { _tag: "chat" }, at }),
+    startWorkspaceTurn(workspace, { by: "owner", id: turnId("a"), origin: { _tag: "chat" }, at }),
   );
 
   it("locks your edits while a turn runs, and lets only that turn's agent edit", () => {
@@ -271,14 +271,14 @@ describe("turns and locks", () => {
       createParam("noise", 1),
       createNode("side", "generator"),
     );
-    expect(tagOf(undoWorkspace(worked.workspace, { _tag: "turn", turn: turnId("a") }, at))).toEqual(
-      Option.some("EditLocked"),
-    );
+    expect(
+      tagOf(undoWorkspace(worked.workspace, { _tag: "turn", turn: turnId("a") }, at, "owner")),
+    ).toEqual(Option.some("EditLocked"));
     const stopped = step(worked, (workspace) =>
       changeTurn(workspace, turnId("a"), { _tag: "stop" }, at),
     );
     const undone = step(stopped, (workspace) =>
-      undoWorkspace(workspace, { _tag: "turn", turn: turnId("a") }, at),
+      undoWorkspace(workspace, { _tag: "turn", turn: turnId("a") }, at, "owner"),
     );
     const { contents } = undone.workspace.history;
     expect([contents.params.has(paramKey("noise")), contents.nodes.has(nodeKey("side"))]).toEqual([
@@ -307,7 +307,7 @@ describe("turns and locks", () => {
 describe("replay", () => {
   it("rebuilds the same workspace from its genesis and events", () => {
     const started = step(pipeline, (workspace) =>
-      startWorkspaceTurn(workspace, { id: turnId("a"), origin: { _tag: "chat" }, at }),
+      startWorkspaceTurn(workspace, { by: "owner", id: turnId("a"), origin: { _tag: "chat" }, at }),
     );
     const worked = edited(started, agent("a"), createParam("noise", 1));
     const ended = step(worked, (workspace) =>
@@ -322,11 +322,11 @@ describe("replay", () => {
       changeTurn(workspace, turnId("a"), { _tag: "complete" }, at),
     );
     const undone = step(completed, (workspace) =>
-      undoWorkspace(workspace, { _tag: "turn", turn: turnId("a") }, at),
+      undoWorkspace(workspace, { _tag: "turn", turn: turnId("a") }, at, "owner"),
     );
-    const redone = step(undone, (workspace) => redoWorkspace(workspace, at));
+    const redone = step(undone, (workspace) => redoWorkspace(workspace, at, "owner"));
     const reverted = step(redone, (workspace) =>
-      revertWorkspace(workspace, Schema.decodeUnknownSync(EventSeq)(1), at),
+      revertWorkspace(workspace, Schema.decodeUnknownSync(EventSeq)(1), at, "owner"),
     );
     const final = step(reverted, (workspace) => setMode(workspace, "agent", at));
     expect(replayWorkspace(genesis, final.events)).toEqual(final.workspace);

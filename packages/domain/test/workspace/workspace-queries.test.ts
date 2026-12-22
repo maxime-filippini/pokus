@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import { DateTime, Option, Result, Schema } from "effect";
 import {
   ByteCount,
+  changeTurn,
   ContentHash,
   createWorkspace,
   DatasetName,
@@ -16,6 +17,7 @@ import {
   ParamKey,
   paramsAffecting,
   ParamName,
+  principalOf,
   PackageName,
   PackageVersion,
   RowCount,
@@ -25,6 +27,7 @@ import {
   startWorkspaceTurn,
   summarize,
   TurnId,
+  undoWorkspace,
   type Actor,
   type RunReport,
   type Workspace,
@@ -43,7 +46,7 @@ const dataset = Schema.decodeUnknownSync(DatasetName);
 const paramName = Schema.decodeUnknownSync(ParamName);
 const hash = (digit: string) => Schema.decodeUnknownSync(ContentHash)(digit.repeat(64));
 const runtime = Schema.decodeUnknownSync(RuntimeVersion)("2026.12.1");
-const you: Actor = { _tag: "user" };
+const you: Actor = { _tag: "user", by: "owner" };
 
 const genesis: WorkspaceGenesis = {
   seed: Schema.decodeUnknownSync(Param)({
@@ -163,7 +166,12 @@ describe("lost runs", () => {
 
 describe("the History view", () => {
   const turn = apply(built, (current) =>
-    startWorkspaceTurn(current, { id: turnId("a"), origin: { _tag: "chat" }, at: at("10:00:00") }),
+    startWorkspaceTurn(current, {
+      by: "owner",
+      id: turnId("a"),
+      origin: { _tag: "chat" },
+      at: at("10:00:00"),
+    }),
   );
   const agentEdited = edit(
     turn,
@@ -178,6 +186,32 @@ describe("the History view", () => {
     expect(filterHistory(history, { ...none, actor: Option.some("agent") })).toHaveLength(1);
     expect(filterHistory(history, { ...none, turn: Option.some(turnId("a")) })).toHaveLength(1);
     expect(filterHistory(history, { ...none, actor: Option.some("user") })).toHaveLength(5);
+  });
+
+  it("tells which principal is behind each event, the agent's edits taking their turn's", () => {
+    const byAutomation = apply(built, (current) =>
+      startWorkspaceTurn(current, {
+        by: "automation",
+        id: turnId("b"),
+        origin: { _tag: "chat" },
+        at: at("10:00:00"),
+      }),
+    );
+    const agentEdit = edit(
+      byAutomation,
+      { _tag: "set_param", param: paramKey("noise"), value: 6 },
+      { _tag: "agent", turn: turnId("b") },
+    );
+    const ended = apply(agentEdit, (current) =>
+      changeTurn(current, turnId("b"), { _tag: "complete" }, at("10:01:00")),
+    );
+    const undone = apply(ended, (current) =>
+      undoWorkspace(current, { _tag: "turn", turn: turnId("b") }, at("10:02:00"), "owner"),
+    );
+    const principals = undone.history.events.map((event) => principalOf(undone, event));
+    expect(principals.slice(-2)).toEqual(["automation", "owner"]);
+    const ownTurn = agentEdited.history.events.map((event) => principalOf(agentEdited, event));
+    expect(new Set(ownTurn)).toEqual(new Set(["owner"]));
   });
 
   it("summarises a change in readable facts", () => {

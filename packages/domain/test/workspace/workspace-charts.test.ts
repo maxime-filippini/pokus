@@ -17,6 +17,7 @@ import {
   payloadsToProject,
   recordProjection,
   replayWorkspace,
+  servesArtifact,
   RowCount,
   RunId,
   RuntimeVersion,
@@ -72,7 +73,7 @@ const step = (
 const create = (logged: Logged, name: string, kind: NodeKind, ...inputs: string[]) =>
   step(logged, (workspace) =>
     editWorkspace(workspace, {
-      actor: { _tag: "user" },
+      actor: { _tag: "user", by: "owner" },
       at,
       command: {
         _tag: "create_node",
@@ -112,7 +113,7 @@ const orders = (version: string): RunReport => ({
           hash: hash(version),
           size: bytes(1000),
           rows: Schema.decodeUnknownSync(RowCount)(10),
-          preview: hash(version),
+          preview: hash("e"),
         },
       ],
     ]),
@@ -203,5 +204,18 @@ describe("chart views", () => {
     expect(Result.isFailure(chartView(charted.workspace, nodeKey("gen")))).toBe(true);
     const ready = project(charted, keyFor("1"), 4000);
     expect(replayWorkspace(genesis, ready.events)).toEqual(ready.workspace);
+  });
+});
+
+describe("served artifacts", () => {
+  it("serves previews, chart options and payloads of the workspace, never a dataset", () => {
+    const ready = project(charted, keyFor("1"), 4000).workspace;
+    const generatedOnly = generated.workspace;
+    const served = (hex: string) => servesArtifact(ready, hash(hex));
+    // The preview, the chart's option and its payload; not the dataset itself, nor a stranger.
+    expect([served("e"), served("f"), served("9")]).toEqual([true, true, true]);
+    expect([served("1"), served("2")]).toEqual([false, false]);
+    expect(servesArtifact(generatedOnly, hash("f"))).toBe(false);
+    expect(servesArtifact(generatedOnly, hash("9"))).toBe(false);
   });
 });

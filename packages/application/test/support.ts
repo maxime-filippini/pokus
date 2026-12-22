@@ -6,6 +6,7 @@ import {
   Ids,
   isSettled,
   manualAlarm,
+  memoryArtifactStore,
   memoryStorage,
   memoryWorkspaceLog,
   openWorkspace,
@@ -18,7 +19,7 @@ import {
   type WorkspaceSession,
 } from "../src/index.ts";
 
-export const you: Actor = { _tag: "user" };
+export const you: Actor = { _tag: "user", by: "owner" };
 export const seed = Schema.decodeUnknownSync(Seed)(42);
 
 const hash = (digit: string) => Schema.decodeUnknownSync(ContentHash)(digit.repeat(64));
@@ -32,7 +33,7 @@ export const image = {
 export const runTime = Duration.seconds(1);
 
 /** The fake runner, recording which runs it was interrupted on. */
-const watchedRunner = (interrupted: Ref.Ref<ReadonlyArray<RunId>>) =>
+const watchedRunner = (storage: MemoryStorage, interrupted: Ref.Ref<ReadonlyArray<RunId>>) =>
   Layer.effect(
     Runner,
     Effect.map(Runner, (inner) => ({
@@ -42,7 +43,10 @@ const watchedRunner = (interrupted: Ref.Ref<ReadonlyArray<RunId>>) =>
           Ref.update(interrupted, (runs) => [...runs, job.run.id]),
         ),
     })),
-  ).pipe(Layer.provide(fakeRunner({ delay: runTime })), Layer.provide(webCryptoHasher));
+  ).pipe(
+    Layer.provide(fakeRunner({ delay: runTime })),
+    Layer.provide(Layer.merge(webCryptoHasher, memoryArtifactStore(storage))),
+  );
 
 /** Everything a workspace session needs, on storage that outlives it. */
 export const workspaceLayer = (
@@ -58,7 +62,7 @@ export const workspaceLayer = (
       layer: Layer.mergeAll(
         memoryWorkspaceLog(storage, id),
         alarm.layer,
-        watchedRunner(interrupted),
+        watchedRunner(storage, interrupted),
         ulidIds,
         webCryptoHasher,
         Layer.succeed(RuntimeImage, image),

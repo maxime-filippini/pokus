@@ -6,9 +6,9 @@ import {
   type PayloadKey,
   type Projection,
 } from "./freshness.ts";
-import type { NodeKey } from "./names.ts";
+import type { ContentHash, NodeKey } from "./names.ts";
 import type { RunOutput } from "./runs.ts";
-import { availableNow } from "./workspace-runs.ts";
+import { availableNow, datasetsNow } from "./workspace-runs.ts";
 import {
   applied,
   latestSucceeded,
@@ -87,3 +87,20 @@ export const recordProjection = (
   workspace.projections.has(payloadId(key))
     ? { workspace, events: [] }
     : applied(workspace, [{ _tag: "payload_projected", key, projection }]);
+
+/**
+ * Whether the workspace serves the artifact with this hash to a client: a chart option of a
+ * chart's latest successful run, a chart payload it projected, or the preview of a dataset it
+ * holds now. Whole datasets are never served this way, and neither is another workspace's
+ * artifact, even one with the same content.
+ */
+export const servesArtifact = (workspace: Workspace, hash: ContentHash): boolean =>
+  [...datasetsNow(workspace).values()].some((written) => written.preview === hash) ||
+  [...workspace.projections.values()].some(
+    (projection) => projection._tag === "projected" && projection.payload === hash,
+  ) ||
+  [...workspace.history.contents.nodes.values()].some(
+    (node) =>
+      node.kind === "chart" &&
+      Option.exists(latestChart(workspace, node.key), (output) => output.option.hash === hash),
+  );

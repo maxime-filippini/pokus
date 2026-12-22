@@ -16,7 +16,14 @@ import {
   type RunReport,
 } from "@pokus/domain";
 import { Duration, Effect, Layer, Option, Order, Ref, Result, Schema, Array as Arr } from "effect";
-import { Hasher, Runner, RunnerUnavailable, type RunJob } from "../ports.ts";
+import {
+  ArtifactStore,
+  Hasher,
+  Runner,
+  RunnerUnavailable,
+  StorageFailure,
+  type RunJob,
+} from "../ports.ts";
 
 const listOf = <S extends Schema.Constraint>(item: S) =>
   Schema.Array(item).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])));
@@ -119,6 +126,11 @@ const scriptOf = (job: RunJob) =>
  * the same inputs writes the same version. A projection asks for columns of one dataset
  * version: when the script that wrote it named its columns, any other is missing. The runner
  * remembers this only for the versions it wrote itself.
+ *
+ * It stores a small preview of every dataset it writes, every chart option and every payload
+ * in the `ArtifactStore`, so their hashes name real content a client can fetch. A preview is
+ * JSON in the shape of the API's `PreviewTable`: five rows of whole numbers, one column per
+ * named column, or one `value` column.
  */
 export interface FakeRunnerOptions {
   /** How long a run takes. Reports always arrive later than the run started. */
@@ -151,12 +163,32 @@ const inputsOf = (job: RunJob, script: FakeScript) => {
 /** The columns of every dataset version this runner wrote with named columns. */
 type Columns = Ref.Ref<ReadonlyMap<ContentHash, ReadonlySet<ColumnName>>>;
 
+const encoder = new TextEncoder();
+
+/** Stores JSON in the artifact store, and answers with its hash and size. */
+const storeJson = (store: ArtifactStore["Service"], value: Schema.Json) => {
+  const bytes = encoder.encode(JSON.stringify(value));
+  return Effect.map(store.put(bytes), (hash) => ({ hash, size: ByteCount.make(bytes.byteLength) }));
+};
+
+const previewOf = (write: typeof FakeWrite.Type): Schema.Json => {
+  const names = write.columns ?? ["value"];
+  return {
+    columns: names.map((name) => ({ name, type: "Int64" })),
+    rows: Arr.range(1, 5).map((row) => names.map((_, column) => row * (column + 1))),
+  };
+};
+
+const unavailable = (error: StorageFailure) =>
+  new RunnerUnavailable({ reason: `the fake runner could not store an artifact: ${error.reason}` });
+
 const report = Effect.fn("FakeRunner.report")(function* (
   job: RunJob,
   script: FakeScript,
   columns: Columns,
 ) {
   const hasher = yield* Hasher;
+  const store = yield* ArtifactStore;
   const reads = {
     datasets: new Set(job.run.manifest.datasets.keys()),
     params: new Set(script.params),
@@ -181,12 +213,15 @@ const report = Effect.fn("FakeRunner.report")(function* (
   const inputs = inputsOf(job, script);
   const hashed = (what: string) => hasher.sha256(`${what}\n${inputs}`);
   if (job.run.kind === "chart") {
-    const option: ContentHash = yield* hashed("option");
+    const option = yield* storeJson(store, {
+      title: { text: job.node },
+      series: script.charts.map((chart) => ({ dataset: chart.dataset, encode: chart.columns })),
+    });
     const data = new Map(script.charts.map((chart) => [chart.dataset, new Set(chart.columns)]));
     return {
       _tag: "succeeded",
       reads,
-      output: { _tag: "chart", option: { hash: option, size }, data },
+      output: { _tag: "chart", option, data },
       log,
     } satisfies RunReport;
   }
@@ -197,7 +232,7 @@ const report = Effect.fn("FakeRunner.report")(function* (
       hash,
       size,
       rows,
-      preview: yield* hashed(`preview ${write.dataset}`),
+      preview: (yield* storeJson(store, previewOf(write))).hash,
     });
     if (write.columns !== undefined) {
       const named = new Set(write.columns);
@@ -225,6 +260,7 @@ export const fakeRunner = (options: FakeRunnerOptions) =>
     Runner,
     Effect.gen(function* () {
       const hasher = yield* Hasher;
+      const store = yield* ArtifactStore;
       const delay = Duration.fromInputUnsafe(options.delay);
       const columns: Columns = yield* Ref.make<ReadonlyMap<ContentHash, ReadonlySet<ColumnName>>>(
         new Map(),
@@ -242,7 +278,11 @@ export const fakeRunner = (options: FakeRunnerOptions) =>
                 Effect.sleep(script.delay ?? delay),
                 script.outcome._tag === "hang" ? Effect.never : report(job, script, columns),
               );
-              return Effect.provideService(ran, Hasher, hasher);
+              return ran.pipe(
+                Effect.provideService(Hasher, hasher),
+                Effect.provideService(ArtifactStore, store),
+                Effect.mapError(unavailable),
+              );
             },
           }),
         project: (key) =>
@@ -252,9 +292,13 @@ export const fakeRunner = (options: FakeRunnerOptions) =>
             const missing = key.columns.filter(
               (column) => named !== undefined && !named.has(column),
             );
-            return Arr.isReadonlyArrayNonEmpty(missing)
-              ? { _tag: "column_missing" as const, columns: missing }
-              : { _tag: "projected" as const, payload: yield* hasher.sha256(payloadId(key)), size };
+            if (Arr.isReadonlyArrayNonEmpty(missing))
+              return { _tag: "column_missing" as const, columns: missing };
+            const payload = yield* Effect.mapError(
+              storeJson(store, { payload: payloadId(key) }),
+              unavailable,
+            );
+            return { _tag: "projected" as const, payload: payload.hash, size: payload.size };
           }),
         resolve: (operation, current) =>
           Effect.gen(function* () {

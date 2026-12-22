@@ -1,4 +1,5 @@
 import { Array, DateTime, Duration, Option, Order, Schema } from "effect";
+import type { Principal } from "../principal.ts";
 import { dependencyChanges, PackageChange } from "./dependencies.ts";
 import { upstreamOf } from "./graph.ts";
 import type { Change, History, HistoryEvent } from "./history.ts";
@@ -81,6 +82,24 @@ const turnOf = (event: HistoryEvent): Option.Option<TurnId> => {
     case "revert":
       return Option.none();
   }
+};
+
+/**
+ * The principal behind a history event: whoever asked for it, or for an agent edit, whoever
+ * started its turn.
+ */
+export const principalOf = (workspace: Workspace, event: HistoryEvent): Principal => {
+  if (event._tag !== "edit") return event.by;
+  const { actor } = event;
+  if (actor._tag === "user") return actor.by;
+  return Option.match(
+    Array.findFirst(workspace.turns, (turn) => turn.id === actor.turn),
+    {
+      // An agent edit is only ever recorded within its running turn, so its turn is there.
+      onNone: () => "owner",
+      onSome: (turn) => turn.by,
+    },
+  );
 };
 
 /**

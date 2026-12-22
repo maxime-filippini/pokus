@@ -116,13 +116,6 @@ export class IdempotencyKeyReused extends Schema.TaggedError<IdempotencyKeyReuse
   { httpApiStatus: 422 },
 ) {}
 
-/** A request with the same key is still being processed. Retry it once that one answers. */
-export class IdempotencyKeyInFlight extends Schema.TaggedError<IdempotencyKeyInFlight>()(
-  "IdempotencyKeyInFlight",
-  { key: IdempotencyKey },
-  { httpApiStatus: 409 },
-) {}
-
 /** The cursor did not come from this list, or the list changed shape. Start from the top. */
 export class CursorInvalid extends Schema.TaggedError<CursorInvalid>()(
   "CursorInvalid",
@@ -174,18 +167,43 @@ export class NotSettled extends Schema.TaggedError<NotSettled>()(
   { httpApiStatus: 408 },
 ) {}
 
+/**
+ * The request carries no valid Cloudflare Access proof: none at all, or one that is expired,
+ * signed by another key, or meant for another application. Nothing ran. Sign in again, or
+ * check the service token.
+ */
+export class Unauthenticated extends Schema.TaggedError<Unauthenticated>()(
+  "Unauthenticated",
+  {},
+  { httpApiStatus: 401 },
+) {}
+
+/**
+ * The caller may not do this. `identity`: Access let in someone pokus does not know.
+ * `operation`: this caller may not use this operation on this stage, such as automation
+ * deleting a workspace in production. Nothing changed.
+ */
+export class Forbidden extends Schema.TaggedError<Forbidden>()(
+  "Forbidden",
+  { reason: Schema.Literals(["identity", "operation"]) },
+  { httpApiStatus: 403 },
+) {}
+
 /** What any request can fail with, whatever it asks. */
-export const anyRequest = [ServiceFailure] as const;
+export const anyRequest = [ServiceFailure, Unauthenticated, Forbidden] as const;
 
 /** What any request about one workspace can fail with. */
 export const anyWorkspaceRequest = [
-  ServiceFailure,
+  ...anyRequest,
   ApiWorkspaceNotFound,
   ApiWorkspaceDeleted,
 ] as const;
 
-/** What any write can fail with, on top of what the request itself can. */
-export const anyWrite = [IdempotencyKeyReused, IdempotencyKeyInFlight] as const;
+/**
+ * What any write can fail with, on top of what the request itself can. A retry sent while
+ * the first request still runs waits for it, and gets its reply.
+ */
+export const anyWrite = [IdempotencyKeyReused] as const;
 
 /** Every way an edit can be refused, as `editWorkspace` refuses it. */
 export const editRefused = [

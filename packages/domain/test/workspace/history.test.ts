@@ -31,7 +31,7 @@ const at = DateTime.makeUnsafe("2026-12-20T10:00:00Z");
 const hex = (text: string) => Buffer.from(text).toString("hex").padEnd(26, "0").slice(0, 26);
 const seq = Schema.decodeUnknownSync(EventSeq);
 
-const you: Actor = { _tag: "user" };
+const you: Actor = { _tag: "user", by: "owner" };
 const turn = (name: string) => Schema.decodeUnknownSync(TurnId)(`t_${hex(name)}`);
 const agent = (name: string): Actor => ({ _tag: "agent", turn: turn(name) });
 
@@ -121,10 +121,10 @@ describe("recording edits", () => {
 describe("undo and redo", () => {
   it("undoes your edits one at a time, and redoes them", () => {
     const edited = edit(edit(start, you, setParam("n_rows", 150)), you, setParam("n_rows", 200));
-    const once = undone(undo(edited, Option.getOrThrow(latestUndoable(edited)), at));
-    const twice = undone(undo(once, Option.getOrThrow(latestUndoable(once)), at));
+    const once = undone(undo(edited, Option.getOrThrow(latestUndoable(edited)), at, "owner"));
+    const twice = undone(undo(once, Option.getOrThrow(latestUndoable(once)), at, "owner"));
     expect([rows(once), rows(twice)]).toEqual([Option.some(150), Option.some(100)]);
-    expect(rows(undone(redo(twice, at)))).toEqual(Option.some(150));
+    expect(rows(undone(redo(twice, at, "owner")))).toEqual(Option.some(150));
     expect(twice.events.map((event) => event._tag)).toEqual(["edit", "edit", "undo", "undo"]);
   });
 
@@ -135,7 +135,7 @@ describe("undo and redo", () => {
       setParam("n_rows", 300),
     );
     expect(latestUndoable(edited)).toEqual(Option.some({ _tag: "turn", turn: turn("a") }));
-    const reverted = undone(undo(edited, { _tag: "turn", turn: turn("a") }, at));
+    const reverted = undone(undo(edited, { _tag: "turn", turn: turn("a") }, at, "owner"));
     expect([rows(reverted), nodeIn(reverted, "returns_gen")]).toEqual([
       Option.some(100),
       Option.none(),
@@ -148,7 +148,7 @@ describe("undo and redo", () => {
       you,
       setParam("n_rows", 150),
     );
-    const reverted = undone(undo(edited, { _tag: "turn", turn: turn("a") }, at));
+    const reverted = undone(undo(edited, { _tag: "turn", turn: turn("a") }, at, "owner"));
     expect([nodeIn(reverted, "returns_gen"), rows(reverted)]).toEqual([
       Option.none(),
       Option.some(150),
@@ -161,7 +161,7 @@ describe("undo and redo", () => {
       you,
       setParam("n_rows", 200),
     );
-    const refused = undo(edited, { _tag: "turn", turn: turn("a") }, at);
+    const refused = undo(edited, { _tag: "turn", turn: turn("a") }, at, "owner");
     expect(Result.getFailure(refused)).toEqual(
       Option.some(
         expect.objectContaining({
@@ -174,8 +174,8 @@ describe("undo and redo", () => {
 
   it("refuses to undo what was already undone", () => {
     const edited = edit(start, agent("a"), setParam("n_rows", 150));
-    const once = undone(undo(edited, { _tag: "turn", turn: turn("a") }, at));
-    const again = undo(once, { _tag: "turn", turn: turn("a") }, at);
+    const once = undone(undo(edited, { _tag: "turn", turn: turn("a") }, at, "owner"));
+    const again = undo(once, { _tag: "turn", turn: turn("a") }, at, "owner");
     expect(Result.getFailure(again).pipe(Option.map((error) => error._tag))).toEqual(
       Option.some("NotUndoable"),
     );
@@ -183,8 +183,8 @@ describe("undo and redo", () => {
 
   it("clears redo on any new edit", () => {
     const edited = edit(start, you, setParam("n_rows", 150));
-    const reverted = undone(undo(edited, Option.getOrThrow(latestUndoable(edited)), at));
-    const redone = redo(edit(reverted, you, setParam("n_rows", 120)), at);
+    const reverted = undone(undo(edited, Option.getOrThrow(latestUndoable(edited)), at, "owner"));
+    const redone = redo(edit(reverted, you, setParam("n_rows", 120)), at, "owner");
     expect(Result.getFailure(redone).pipe(Option.map((error) => error._tag))).toEqual(
       Option.some("NothingToRedo"),
     );
@@ -192,7 +192,7 @@ describe("undo and redo", () => {
 
   it("restores deleted nodes and removes created ones", () => {
     const deleted = edit(start, you, deleteNode(node("orders_gen")));
-    const restored = undone(undo(deleted, Option.getOrThrow(latestUndoable(deleted)), at));
+    const restored = undone(undo(deleted, Option.getOrThrow(latestUndoable(deleted)), at, "owner"));
     expect(nodeIn(restored, "orders_gen")).toEqual(Option.some(node("orders_gen")));
   });
 
@@ -203,7 +203,7 @@ describe("undo and redo", () => {
       { _tag: "dependencies", after: locked("b") },
       { _tag: "lib", path: stats.path, after: Option.some(stats) },
     );
-    const reverted = undone(undo(edited, { _tag: "turn", turn: turn("a") }, at));
+    const reverted = undone(undo(edited, { _tag: "turn", turn: turn("a") }, at, "owner"));
     expect([reverted.contents.dependencies, reverted.contents.lib.size]).toEqual([locked("a"), 0]);
   });
 
@@ -217,7 +217,7 @@ describe("undo and redo", () => {
       }),
     );
     const edited = edit(start, you, putNode(saved));
-    const restored = undone(undo(edited, Option.getOrThrow(latestUndoable(edited)), at));
+    const restored = undone(undo(edited, Option.getOrThrow(latestUndoable(edited)), at, "owner"));
     expect(Option.map(nodeIn(restored, "orders_gen"), (each) => each.code)).toEqual(
       Option.some({ revision: 3, source: "pass", hash: hashOf("pass") }),
     );
@@ -232,13 +232,13 @@ describe("revert to here", () => {
   );
 
   it("takes everything back to just after the event, as one step you can undo", () => {
-    const { history, event } = Result.getOrThrow(revertTo(edited, seq(1), at));
+    const { history, event } = Result.getOrThrow(revertTo(edited, seq(1), at, "owner"));
     expect([rows(history), nodeIn(history, "returns_gen")]).toEqual([
       Option.some(150),
       Option.none(),
     ]);
     expect(event).toMatchObject({ _tag: "revert", seq: 4, to: 1 });
-    const back = undone(undo(history, Option.getOrThrow(latestUndoable(history)), at));
+    const back = undone(undo(history, Option.getOrThrow(latestUndoable(history)), at, "owner"));
     expect([rows(back), Option.isSome(nodeIn(back, "returns_gen"))]).toEqual([
       Option.some(300),
       true,
@@ -248,8 +248,8 @@ describe("revert to here", () => {
   it("refuses an event that isn't in the log, or a revert that changes nothing", () => {
     const tagOf = (result: Result.Result<Recorded, { readonly _tag: string }>) =>
       Result.getFailure(result).pipe(Option.map((error) => error._tag));
-    expect(tagOf(revertTo(edited, seq(9), at))).toEqual(Option.some("EventNotFound"));
-    expect(tagOf(revertTo(edited, seq(3), at))).toEqual(Option.some("NothingToRevert"));
+    expect(tagOf(revertTo(edited, seq(9), at, "owner"))).toEqual(Option.some("EventNotFound"));
+    expect(tagOf(revertTo(edited, seq(3), at, "owner"))).toEqual(Option.some("NothingToRevert"));
   });
 });
 
@@ -261,7 +261,12 @@ describe("replay", () => {
       deleteNode(node("orders_gen")),
     );
     const live = undone(
-      undo(undone(revertTo(edited, seq(1), at)), { _tag: "event", seq: seq(1) }, at),
+      undo(
+        undone(revertTo(edited, seq(1), at, "owner")),
+        { _tag: "event", seq: seq(1) },
+        at,
+        "owner",
+      ),
     );
     expect(replay(start.contents, live.events)).toEqual(live);
   });

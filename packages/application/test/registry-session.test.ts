@@ -31,7 +31,7 @@ describe("RegistrySession", () => {
         const storage = yield* memoryStorage;
         const { registry, alarm } = yield* openOn(storage);
 
-        const id = yield* registry.create(title("Demo"));
+        const { id } = yield* registry.create(title("Demo"), "owner");
         const workspace = yield* open(storage, id);
         yield* workspace.session.create(seed, "manual");
         expect((yield* registry.list).map((entry) => entry.title)).toEqual(["Demo"]);
@@ -70,7 +70,7 @@ describe("RegistrySession", () => {
       Effect.gen(function* () {
         const storage = yield* memoryStorage;
         const { registry, alarm } = yield* openOn(storage);
-        const id = yield* registry.create(title("Demo"));
+        const { id } = yield* registry.create(title("Demo"), "owner");
         yield* registry.delete(id, "Demo");
         yield* TestClock.adjust(Duration.days(6));
         expect(yield* alarm.takeDue).toBe(false);
@@ -78,6 +78,23 @@ describe("RegistrySession", () => {
         expect((yield* registry.entries).has(id)).toBe(true);
         yield* registry.restore(id);
         expect((yield* registry.list).map((entry) => entry.id)).toEqual([id]);
+      }),
+    ),
+  );
+
+  it.effect("purges a deleted workspace on request once its 7 days are up, never before", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const storage = yield* memoryStorage;
+        const { registry } = yield* openOn(storage);
+        const { id } = yield* registry.create(title("Demo"), "owner");
+        yield* registry.delete(id, "Demo");
+        const early = yield* Effect.flip(registry.purge(id));
+        expect(early._tag).toBe("NotDueForPurge");
+        expect((yield* registry.entries).has(id)).toBe(true);
+        yield* TestClock.adjust(Duration.days(7));
+        yield* registry.purge(id);
+        expect((yield* registry.entries).has(id)).toBe(false);
       }),
     ),
   );

@@ -1,4 +1,5 @@
 import { Array, DateTime, Option, Order, Result, Schema } from "effect";
+import type { Principal } from "../principal.ts";
 import {
   addPackage,
   Dependencies,
@@ -669,19 +670,21 @@ export const undoWorkspace = (
   workspace: Workspace,
   unit: UndoUnit,
   at: DateTime.Utc,
+  by: Principal,
 ): Result.Result<Applied, EditLocked | NotUndoable | ChangedSince> =>
   Result.gen(function* () {
     yield* notDuringTurn(workspace);
-    return fromHistory(workspace, yield* undo(workspace.history, unit, at));
+    return fromHistory(workspace, yield* undo(workspace.history, unit, at, by));
   });
 
 export const redoWorkspace = (
   workspace: Workspace,
   at: DateTime.Utc,
+  by: Principal,
 ): Result.Result<Applied, EditLocked | NothingToRedo | ChangedSince> =>
   Result.gen(function* () {
     yield* notDuringTurn(workspace);
-    return fromHistory(workspace, yield* redo(workspace.history, at));
+    return fromHistory(workspace, yield* redo(workspace.history, at, by));
   });
 
 /** "Revert to here" from the History view. */
@@ -689,10 +692,11 @@ export const revertWorkspace = (
   workspace: Workspace,
   to: EventSeq,
   at: DateTime.Utc,
+  by: Principal,
 ): Result.Result<Applied, EditLocked | EventNotFound | NothingToRevert> =>
   Result.gen(function* () {
     yield* notDuringTurn(workspace);
-    return fromHistory(workspace, yield* revertTo(workspace.history, to, at));
+    return fromHistory(workspace, yield* revertTo(workspace.history, to, at, by));
   });
 
 /** Starts an agent turn, from the chat or from ⌘K. */
