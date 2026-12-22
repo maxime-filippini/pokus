@@ -36,6 +36,8 @@ import {
   Seed,
   type Actor,
   type NodeKind,
+  type ParamKey,
+  type ParamSetting,
   type WorkspaceId,
 } from "../../packages/domain/src/index.ts";
 import { short, step, trace, tracedLog } from "./trace.ts";
@@ -71,18 +73,42 @@ const open = (storage: MemoryStorage, id: WorkspaceId) =>
     );
   });
 
+/** A param this script created: nodes read it by name, and edits change it by key. */
+interface CreatedParam {
+  readonly name: ParamName;
+  readonly key: ParamKey;
+}
+
+const createParam = (session: WorkspaceSession, name: string, setting: ParamSetting) =>
+  Effect.gen(function* () {
+    const paramName = ParamName.make(name);
+    const { created } = yield* session.edit(you, {
+      _tag: "create_param",
+      name: paramName,
+      setting,
+    });
+    const param = Option.getOrThrow(created);
+    if (param._tag !== "param") return yield* Effect.die("create_param made something else");
+    return { name: paramName, key: param.key } satisfies CreatedParam;
+  });
+
+/** What a node's fake run does. Its params are ones already created, so a typo cannot compile. */
+type NodeScript = Omit<FakeScriptInput, "params"> & {
+  readonly params?: ReadonlyArray<CreatedParam>;
+};
+
 /** An edit that creates a node whose fake run does what `script` says. */
 const node = (
   name: string,
   kind: NodeKind,
   inputs: ReadonlyArray<string>,
-  script: FakeScriptInput,
+  { params = [], ...script }: NodeScript,
 ): EditInput => ({
   _tag: "create_node",
   name: NodeName.make(name),
   kind,
   inputs: new Set(inputs.map((input) => DatasetName.make(input))),
-  source: Option.some(fakeSource(script)),
+  source: Option.some(fakeSource({ ...script, params: params.map((param) => param.name) })),
 });
 
 /** Prints where each node stands now. */
@@ -119,15 +145,15 @@ const program = Effect.gen(function* () {
     "The chart's data is projected separately, once the chart has said which columns it shows.",
   );
   yield* session.create(Seed.make(42), "manual");
-  const param = yield* session.edit(you, {
-    _tag: "create_param",
-    name: ParamName.make("n_rows"),
-    setting: IntSetting.make({ min: 1, max: 1_000, step: 1, value: 100 }),
-  });
+  const rows = yield* createParam(
+    session,
+    "n_rows",
+    IntSetting.make({ min: 1, max: 1_000, step: 1, value: 100 }),
+  );
   yield* session.edit(
     you,
     node("sales", "generator", [], {
-      params: ["n_rows"],
+      params: [rows],
       writes: [{ dataset: "sales", columns: ["region", "amount"] }],
     }),
   );
@@ -144,10 +170,8 @@ const program = Effect.gen(function* () {
   yield* settle(session);
   yield* show(session);
 
-  const created = Option.getOrThrow(param.created);
-  if (created._tag !== "param") return;
   const setRows = (value: number) =>
-    session.edit(you, { _tag: "set_param", param: created.key, value });
+    session.edit(you, { _tag: "set_param", param: rows.key, value });
 
   yield* step(
     "2. Change the param",
