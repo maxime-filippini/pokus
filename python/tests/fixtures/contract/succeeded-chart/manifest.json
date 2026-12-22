@@ -1,0 +1,35 @@
+{
+  "code": {
+    "revision": 1,
+    "hash": "6f1c9a8f8c7b7e57c7c9095777d010392e039d5d5494415fe7b463db79f4ede1"
+  },
+  "environment": {
+    "lockfile": "c0dec0dec0dec0dec0dec0dec0dec0dec0dec0dec0dec0dec0dec0dec0dec0de",
+    "runtime": "python-3.14-1"
+  },
+  "limits": {
+    "timeout": {
+      "_tag": "Millis",
+      "value": 30000
+    },
+    "memory": 2147483648,
+    "datasetSize": 500000000
+  },
+  "datasets": [
+    [
+      "orders",
+      "536b5db548a94044c6c75fb6c54606a2c50fd5e816ff1df97bd8043fb280a07f"
+    ]
+  ],
+  "params": [
+    [
+      "seed",
+      20261222
+    ],
+    [
+      "label",
+      "Synthetic shop"
+    ]
+  ],
+  "lib": []
+}

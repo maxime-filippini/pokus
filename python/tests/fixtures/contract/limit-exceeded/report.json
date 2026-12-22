@@ -1,0 +1,15 @@
+{
+  "_tag": "limit_exceeded",
+  "reads": {
+    "datasets": [
+      "orders"
+    ],
+    "params": [],
+    "lib": []
+  },
+  "limit": "timeout",
+  "log": {
+    "tail": "read 50 orders\n",
+    "truncated": false
+  }
+}

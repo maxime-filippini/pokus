@@ -201,14 +201,17 @@ describe("starter source", () => {
     expect(source).toContain('pk.write(df, "joined")');
   });
 
-  it("ends a chart with its option, and writes no dataset", () => {
-    const source = starterSource("chart", nodeName("by_region"), datasets("orders"));
-    expect(source).toContain("pk.chart(option)");
+  it("ends a chart with its option and the columns it shows, never rows", () => {
+    const source = starterSource("chart", nodeName("by_region"), datasets("regions", "orders"));
+    expect(source).toContain('"dataset": {"id": "orders"}');
+    expect(source).toContain('pk.chart(option, data={"orders": orders.columns})');
+    expect(source).not.toContain("to_dicts");
     expect(source).not.toContain("pk.write");
   });
 
   it("renames a variable whose dataset name is a Python keyword", () => {
     const source = starterSource("chart", nodeName("by_class"), datasets("class"));
     expect(source).toContain('class_ = pk.read("class")');
+    expect(source).toContain('data={"class": class_.columns}');
   });
 });
