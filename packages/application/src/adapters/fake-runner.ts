@@ -69,7 +69,10 @@ export const FakeScript = Schema.Struct({
   params: listOf(ParamName),
   /** Lib modules the run imports. */
   lib: listOf(LibModulePath),
-  /** How long the run takes, in milliseconds, instead of the runner's delay. */
+  /**
+   * How long the run takes, in milliseconds, instead of the runner's delay. Projecting what it
+   * wrote for a chart takes as long.
+   */
   delay: Schema.optionalKey(Schema.DurationFromMillis),
   outcome: FakeOutcome.pipe(Schema.withDecodingDefaultKey(Effect.succeed({ _tag: "succeed" }))),
 });
@@ -124,8 +127,8 @@ const scriptOf = (job: RunJob) =>
  *
  * Datasets it writes get hashes that follow from everything the run read, so a rerun with
  * the same inputs writes the same version. A projection asks for columns of one dataset
- * version: when the script that wrote it named its columns, any other is missing. The runner
- * remembers this only for the versions it wrote itself.
+ * version: when the script that wrote it named its columns, any other is missing. It takes as
+ * long as that script's run. The runner remembers both only for the versions it wrote itself.
  *
  * It stores a small preview of every dataset it writes, every chart option and every payload
  * in the `ArtifactStore`, so their hashes name real content a client can fetch. A preview is
@@ -160,8 +163,12 @@ const inputsOf = (job: RunJob, script: FakeScript) => {
   });
 };
 
-/** The columns of every dataset version this runner wrote with named columns. */
-type Columns = Ref.Ref<ReadonlyMap<ContentHash, ReadonlySet<ColumnName>>>;
+/** The script behind every dataset version this runner wrote, and the columns it named, if any. */
+interface FakeVersion {
+  readonly delay: Duration.Duration;
+  readonly columns: Option.Option<ReadonlySet<ColumnName>>;
+}
+type Versions = Ref.Ref<ReadonlyMap<ContentHash, FakeVersion>>;
 
 const encoder = new TextEncoder();
 
@@ -185,7 +192,8 @@ const unavailable = (error: StorageFailure) =>
 const report = Effect.fn("FakeRunner.report")(function* (
   job: RunJob,
   script: FakeScript,
-  columns: Columns,
+  delay: Duration.Duration,
+  versions: Versions,
 ) {
   const hasher = yield* Hasher;
   const store = yield* ArtifactStore;
@@ -234,10 +242,8 @@ const report = Effect.fn("FakeRunner.report")(function* (
       rows,
       preview: (yield* storeJson(store, previewOf(write))).hash,
     });
-    if (write.columns !== undefined) {
-      const named = new Set(write.columns);
-      yield* Ref.update(columns, (known) => new Map([...known, [hash, named]]));
-    }
+    const columns = Option.map(Option.fromNullishOr(write.columns), (named) => new Set(named));
+    yield* Ref.update(versions, (known) => new Map([...known, [hash, { delay, columns }]]));
   }
   return {
     _tag: "succeeded",
@@ -262,9 +268,7 @@ export const fakeRunner = (options: FakeRunnerOptions) =>
       const hasher = yield* Hasher;
       const store = yield* ArtifactStore;
       const delay = Duration.fromInputUnsafe(options.delay);
-      const columns: Columns = yield* Ref.make<ReadonlyMap<ContentHash, ReadonlySet<ColumnName>>>(
-        new Map(),
-      );
+      const versions: Versions = yield* Ref.make<ReadonlyMap<ContentHash, FakeVersion>>(new Map());
       return {
         run: (job) =>
           Result.match(scriptOf(job), {
@@ -274,9 +278,12 @@ export const fakeRunner = (options: FakeRunnerOptions) =>
                 return Effect.fail(
                   new RunnerUnavailable({ reason: "the fake runner was told to refuse" }),
                 );
+              const taken = script.delay ?? delay;
               const ran = Effect.andThen(
-                Effect.sleep(script.delay ?? delay),
-                script.outcome._tag === "hang" ? Effect.never : report(job, script, columns),
+                Effect.sleep(taken),
+                script.outcome._tag === "hang"
+                  ? Effect.never
+                  : report(job, script, taken, versions),
               );
               return ran.pipe(
                 Effect.provideService(Hasher, hasher),
@@ -287,10 +294,13 @@ export const fakeRunner = (options: FakeRunnerOptions) =>
           }),
         project: (key) =>
           Effect.gen(function* () {
-            yield* Effect.sleep(delay);
-            const named = (yield* Ref.get(columns)).get(key.hash);
-            const missing = key.columns.filter(
-              (column) => named !== undefined && !named.has(column),
+            const version = Option.fromNullishOr((yield* Ref.get(versions)).get(key.hash));
+            yield* Effect.sleep(
+              Option.match(version, { onNone: () => delay, onSome: (each) => each.delay }),
+            );
+            const named = Option.flatMap(version, (each) => each.columns);
+            const missing = key.columns.filter((column) =>
+              Option.exists(named, (each) => !each.has(column)),
             );
             if (Arr.isReadonlyArrayNonEmpty(missing))
               return { _tag: "column_missing" as const, columns: missing };
