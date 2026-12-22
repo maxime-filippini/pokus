@@ -3,7 +3,7 @@
 Owner: the repository owner. Reviewed at the commit that adds this file. Evidence:
 
 - the contract: `packages/contracts/src/api.ts`;
-- the rules: `apps/server/src/access.ts`, `apps/server/src/authorization.ts` and `apps/server/src/api.ts`;
+- the rules: `apps/server/src/access.ts`, `apps/server/src/authorization.ts`, and the guard and handlers in `apps/server/src/api/`;
 - the tests: `apps/server/test/access.test.ts`, `apps/server/test/api.test.ts`, `apps/server/test/workspace-object.test.ts`, `packages/application/test/receipts.test.ts` and `infra/test/worker.test.ts`.
 
 Operations not listed here are denied.
