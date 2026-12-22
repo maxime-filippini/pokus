@@ -8,6 +8,7 @@
     "build": "pnpm --filter @pokus/web build",
     "test": "vitest run --project unit --project web",
     "test:integration": "pnpm build && vitest run --project integration",
+    "e2e": "node e2e/run.ts",
     "test:python": "uv run --directory python --locked pytest",
     "typecheck": "tsc -p tsconfig.json && tsc -p apps/web/tsconfig.json && tsc -p infra/tsconfig.json",
     "lint": "oxlint && node scripts/check-boundaries.ts && pnpm lint:python",

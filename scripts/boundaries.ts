@@ -16,6 +16,8 @@ export const allowedImports: ReadonlyMap<string, readonly string[]> = new Map([
   ["apps/web", ["contracts"]],
   ["apps/cli", ["contracts"]],
   ["infra", ["server"]],
+  // A client of a URL: it reaches the server only over HTTP, through what any client may use.
+  ["e2e", ["cli", "contracts"]],
 ]);
 
 /** Only `infra` may use Alchemy or Cloudflare-specific packages and modules. */
@@ -100,14 +102,14 @@ export function findBoundaryViolations(workspaces: readonly Workspace[]): string
 
 const ignoredDirectories = /(^|\/)(node_modules|dist|\.alchemy)(\/|$)/;
 
-/** Reads `infra` and every workspace under `apps/` and `packages/` from the current directory. */
+/** Reads `infra`, `e2e` and every workspace under `apps/` and `packages/` from the current directory. */
 export const readWorkspaces = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const dirs: string[] = [];
   for (const group of ["apps", "packages"])
     if (yield* fs.exists(group))
       for (const name of (yield* fs.readDirectory(group)).toSorted()) dirs.push(`${group}/${name}`);
-  if (yield* fs.exists(platformWorkspace)) dirs.push(platformWorkspace);
+  for (const dir of [platformWorkspace, "e2e"]) if (yield* fs.exists(dir)) dirs.push(dir);
   const workspaces: Workspace[] = [];
   for (const dir of dirs) {
     const sources = new Map<string, string>();
