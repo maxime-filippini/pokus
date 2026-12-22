@@ -87,12 +87,17 @@ export class WorkspacesGroup extends operationGroup(
     success: Page(WorkspaceEntry),
     error: [...anyRequest, CursorInvalid],
   }).pipe(nonDestructive),
+  /**
+   * Creates a workspace, in Manual mode. Without a seed the server picks one. A prompt is refused
+   * with `AgentUnavailable` until the agent exists.
+   */
   HttpApiEndpoint.post("create", "/workspaces", {
     headers: writeHeaders,
     payload: CreateWorkspace,
     success: WorkspaceEntry.pipe(HttpApiSchema.status(201)),
     error: [...anyRequest, ...anyWrite, ApiTitleTaken, AgentUnavailable],
   }).pipe(nonDestructive),
+  /** Changes a workspace's title, which no other live workspace may have. */
   HttpApiEndpoint.patch("rename", "/workspaces/:id", {
     params: workspace,
     headers: writeHeaders,
@@ -100,7 +105,7 @@ export class WorkspacesGroup extends operationGroup(
     success: WorkspaceEntry,
     error: [...anyWorkspaceRequest, ...anyWrite, ApiTitleTaken],
   }).pipe(nonDestructive),
-  /** Recoverable for 7 days, then purged. */
+  /** Deletes a workspace, given its title typed back. Recoverable for 7 days, then purged. */
   HttpApiEndpoint.delete("delete", "/workspaces/:id", {
     params: workspace,
     headers: writeHeaders,
@@ -108,6 +113,7 @@ export class WorkspacesGroup extends operationGroup(
     success: WorkspaceEntry,
     error: [...anyWorkspaceRequest, ...anyWrite, ApiConfirmationMismatch],
   }).pipe(destructive),
+  /** Brings a deleted workspace back within its 7 days, if no live workspace took its title. */
   HttpApiEndpoint.post("restore", "/workspaces/:id/restore", {
     params: workspace,
     headers: writeHeaders,
@@ -138,6 +144,10 @@ export class WorkspacesGroup extends operationGroup(
 /** Edits, by you. The agent edits through its tools, inside a turn. */
 export class EditsGroup extends operationGroup(
   "edits",
+  /**
+   * Makes one edit to the nodes, params, lib modules or packages. Refused with `EditLocked`
+   * while a turn runs, and in Agent mode when it saves code.
+   */
   HttpApiEndpoint.post("command", "/workspaces/:id/commands", {
     params: workspace,
     headers: writeHeaders,
@@ -145,6 +155,10 @@ export class EditsGroup extends operationGroup(
     success: EditResult,
     error: [...anyWorkspaceRequest, ...anyWrite, ...editRefused],
   }).pipe(nonDestructive),
+  /**
+   * Undoes one of your edits or one agent turn, by default the latest. Refused with
+   * `ChangedSince` when a later change touched the same thing.
+   */
   HttpApiEndpoint.post("undo", "/workspaces/:id/undo", {
     params: workspace,
     headers: writeHeaders,
@@ -152,12 +166,17 @@ export class EditsGroup extends operationGroup(
     success: EditResult,
     error: [...anyWorkspaceRequest, ...anyWrite, ApiEditLocked, ApiNotUndoable, ApiChangedSince],
   }).pipe(nonDestructive),
+  /** Redoes what was undone last. A new edit leaves nothing to redo. */
   HttpApiEndpoint.post("redo", "/workspaces/:id/redo", {
     params: workspace,
     headers: writeHeaders,
     success: EditResult,
     error: [...anyWorkspaceRequest, ...anyWrite, ApiEditLocked, ApiNothingToRedo, ApiChangedSince],
   }).pipe(nonDestructive),
+  /**
+   * Puts everything back to how it was just after one history event. The later events stay in
+   * the history, and undo reverses the revert.
+   */
   HttpApiEndpoint.post("revert", "/workspaces/:id/revert", {
     params: workspace,
     headers: writeHeaders,
@@ -191,6 +210,7 @@ export class RunsGroup extends operationGroup(
     success: RunAccepted.pipe(HttpApiSchema.status(202)),
     error: [...anyWorkspaceRequest, ...anyWrite, ApiNotFound, ApiInputsMissing],
   }).pipe(nonDestructive),
+  /** Stops a run in flight. Its node then waits until you ask for a run or edit again. */
   HttpApiEndpoint.delete("stop", "/workspaces/:id/runs/:run", {
     params: { ...workspace, run: RunId },
     headers: writeHeaders,
@@ -202,6 +222,10 @@ export class RunsGroup extends operationGroup(
 /** Agent turns. The turn's tool calls and cost show in the workspace summary as it runs. */
 export class TurnsGroup extends operationGroup(
   "turns",
+  /**
+   * Gives the agent a prompt, from the chat or on one node. Refused with `AgentUnavailable`
+   * until the agent exists.
+   */
   HttpApiEndpoint.post("start", "/workspaces/:id/turns", {
     params: workspace,
     headers: writeHeaders,
@@ -221,6 +245,7 @@ export class TurnsGroup extends operationGroup(
 /** Everything a client reads about one workspace. */
 export class ReadsGroup extends operationGroup(
   "reads",
+  /** The workspace at a glance: its mode, nodes, params, runs in flight and latest turn. */
   HttpApiEndpoint.get("summary", "/workspaces/:id", {
     params: workspace,
     success: WorkspaceSummary,
@@ -237,21 +262,28 @@ export class ReadsGroup extends operationGroup(
     success: WorkspaceSummary,
     error: [...anyWorkspaceRequest, NotSettled],
   }).pipe(nonDestructive),
+  /** One node in full: its code, whether it is fresh, what it writes and its last 20 runs. */
   HttpApiEndpoint.get("node", "/workspaces/:id/nodes/:node", {
     params: { ...workspace, node: NodeKey },
     success: NodeDetail,
     error: [...anyWorkspaceRequest, ApiNotFound],
   }).pipe(nonDestructive),
+  /** The end of a run's log, at most 64 KiB. A run in flight or cancelled has none. */
   HttpApiEndpoint.get("runLog", "/workspaces/:id/runs/:run/log", {
     params: { ...workspace, run: RunId },
     success: RunLogView,
     error: [...anyWorkspaceRequest, ApiRunNotFound],
   }).pipe(nonDestructive),
+  /** The first rows of a dataset's current version, at most 200, with its columns and writer. */
   HttpApiEndpoint.get("preview", "/workspaces/:id/datasets/:name/preview", {
     params: { ...workspace, name: DatasetName },
     success: DatasetPreview,
     error: [...anyWorkspaceRequest, DatasetNotFound],
   }).pipe(nonDestructive),
+  /**
+   * What a chart is drawn from: the hash of its option and, once ready, of its data, to fetch
+   * with `artifact`. Empty until the chart has succeeded once.
+   */
   HttpApiEndpoint.get("chart", "/workspaces/:id/charts/:node", {
     params: { ...workspace, node: NodeKey },
     success: ChartResponse,
@@ -266,6 +298,7 @@ export class ReadsGroup extends operationGroup(
     success: ArtifactBytes.pipe(HttpApiSchema.asUint8Array()),
     error: [...anyWorkspaceRequest, ArtifactNotFound],
   }).pipe(nonDestructive),
+  /** Every node with the datasets it reads and writes, which are the edges of the graph. */
   HttpApiEndpoint.get("graph", "/workspaces/:id/graph", {
     params: workspace,
     success: GraphView,
