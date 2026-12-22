@@ -8,7 +8,7 @@
  * and takes 300 ms. Change the steps and run it again.
  */
 import { runMain } from "@effect/platform-node-shared/NodeRuntime";
-import { Duration, Effect, Layer, Option, Schema } from "effect";
+import { Duration, Effect, Layer, Option } from "effect";
 import {
   fakeRunner,
   fakeSource,
@@ -28,6 +28,7 @@ import {
 import {
   ContentHash,
   DatasetName,
+  IntSetting,
   latestUndoable,
   NodeName,
   ParamName,
@@ -78,9 +79,9 @@ const node = (
   script: FakeScriptInput,
 ): EditInput => ({
   _tag: "create_node",
-  name: Schema.decodeUnknownSync(NodeName)(name),
+  name: NodeName.make(name),
   kind,
-  inputs: new Set(inputs.map((input) => Schema.decodeUnknownSync(DatasetName)(input))),
+  inputs: new Set(inputs.map((input) => DatasetName.make(input))),
   source: Option.some(fakeSource(script)),
 });
 
@@ -120,8 +121,8 @@ const program = Effect.gen(function* () {
   yield* session.create(Seed.make(42), "manual");
   const param = yield* session.edit(you, {
     _tag: "create_param",
-    name: Schema.decodeUnknownSync(ParamName)("n_rows"),
-    setting: { _tag: "int", min: 1, max: 1_000, step: 1, value: 100 },
+    name: ParamName.make("n_rows"),
+    setting: IntSetting.make({ min: 1, max: 1_000, step: 1, value: 100 }),
   });
   yield* session.edit(
     you,
