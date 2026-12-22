@@ -36,7 +36,7 @@ A separate ledger object was tried first and rejected: its key and the change we
 
 ## Consequences
 
-- Agents get the UI's whole surface with no second interface to secure, but every new endpoint needs a row in [the access matrix](../access-matrix.md) and an entry in `Operation`, and the code does not compile until it has one.
+- Agents get the UI's whole surface with no second interface to secure, but every new endpoint needs a row in [the access matrix](../access-matrix.md). Automation is refused it in production until it is listed as non-destructive, and a test fails until someone decides.
 - A deployed stage needs an Access application, the owner's email and one service token. Each of these, and the stage itself, needs the owner's approval first.
 - The application's write operations take a receipt, and its storage ports write it with the change. Keys stay an HTTP concern: the application never reads a receipt.
 - Known gaps:

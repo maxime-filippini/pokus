@@ -6,7 +6,7 @@ Owner: the repository owner. Reviewed at the commit that adds this file. Evidenc
 - the rules: `apps/server/src/access.ts`, `apps/server/src/authorization.ts`, and the guard and handlers in `apps/server/src/api/`;
 - the tests: `apps/server/test/access.test.ts`, `apps/server/test/api.test.ts`, `apps/server/test/workspace-object.test.ts`, `packages/application/test/receipts.test.ts` and `infra/test/worker.test.ts`.
 
-Operations not listed here are denied.
+In production, automation may use only the operations that `nonDestructive` in `authorization.ts` lists. Any other, a new endpoint included, answers 403.
 
 There is one transport: HTTP under `/api/v1`, for the web app and for agents alike. Two principals can call it:
 

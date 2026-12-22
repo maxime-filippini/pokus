@@ -17,7 +17,7 @@ Use only synthetic data and local checks by default. Keep production credentials
   - Off `local` and `test-*` stages, nothing reaches the local identity.
   - `authorization.ts` says what the `owner` and `automation` principals may do and reach.
   - Each group of the contract has its handlers in its own file under `api/`, and `api.ts` assembles them into `routes`. Handlers call the objects through the `Objects` service. Every write records its principal.
-  - A new endpoint needs an `Operation`, a row in `docs/access-matrix.md` and tests for both principals.
+  - A new endpoint needs a row in `docs/access-matrix.md` and tests for both principals. Automation is refused it in production until `nonDestructive` in `authorization.ts` lists it.
   - There is no MCP endpoint, see [decision 0001](docs/decisions/0001-web-ui-and-python-toolchain.md) and [decision 0002](docs/decisions/0002-headless-http-api.md).
 - `packages/contracts` is the HTTP API contract under `/api/v1`: an `effect/http-api` `HttpApi` built from domain schemas, and its typed client (`pokusClient`). It re-exports the domain values a client needs. Every client is TypeScript in this repository and uses the typed client, so the API publishes no OpenAPI document.
 - `apps/web` is the browser app, built with `effect/ui` and Vite. Keep every user-visible string in `src/strings.ts`. It may import only `packages/contracts`. `pnpm dev:web` serves it with hot reload. `pnpm dev` serves the built app and the server from the local Worker.

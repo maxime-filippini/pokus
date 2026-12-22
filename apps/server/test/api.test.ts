@@ -1,11 +1,12 @@
 import { afterAll, describe, expect, it } from "@effect/vitest";
-import { IdempotencyKey, Prompt } from "@pokus/contracts";
+import { IdempotencyKey, PokusApi, Prompt } from "@pokus/contracts";
 import { DatasetName, NodeName, WorkspaceTitle } from "@pokus/domain";
 import { Effect, Option, Schema } from "effect";
 import {
   assertionHeader,
   fakeSource,
   localPrincipalHeader,
+  nonDestructive,
   permits,
   type Operation,
 } from "../src/index.ts";
@@ -180,25 +181,31 @@ describe("authorization in production", () => {
   const served = serve("production", servedKeys({ keys: [key.published], fetches: 0 }));
   afterAll(() => served.dispose());
 
-  it("lets the owner do everything, and automation all but delete, restore and purge", () => {
-    const operations: ReadonlyArray<Operation> = [
-      "workspaces.create",
-      "workspaces.rename",
+  it("refuses automation every endpoint of the contract not listed as non-destructive", () => {
+    const listed: ReadonlySet<string> = nonDestructive;
+    const unlisted = Object.values(PokusApi.groups)
+      .flatMap((group) =>
+        Object.values(group.endpoints).map((each) => `${group.identifier}.${each.identifier}`),
+      )
+      .filter((operation) => !listed.has(operation));
+    const refused: ReadonlyArray<Operation> = [
       "workspaces.delete",
       "workspaces.restore",
       "workspaces.purge",
-      "edits.command",
-      "edits.undo",
-      "runs.request",
-      "turns.start",
-      "reads.history",
     ];
-    const denied = operations.filter(
-      (operation) => !permits("automation", operation, "production"),
-    );
-    expect(denied).toEqual(["workspaces.delete", "workspaces.restore", "workspaces.purge"]);
-    expect(operations.every((operation) => permits("owner", operation, "production"))).toBe(true);
-    expect(operations.every((operation) => permits("automation", operation, "preview"))).toBe(true);
+    // A new endpoint fails here until it is listed, or named above as refused.
+    expect(unlisted).toEqual(refused);
+
+    for (const operation of refused) {
+      expect(permits("automation", operation, "production")).toBe(false);
+      expect(permits("automation", operation, "preview")).toBe(true);
+      expect(permits("automation", operation, "local")).toBe(true);
+      expect(permits("owner", operation, "production")).toBe(true);
+    }
+    for (const operation of nonDestructive) {
+      expect(permits("automation", operation, "production")).toBe(true);
+      expect(permits("owner", operation, "production")).toBe(true);
+    }
   });
 
   it.live("answers automation's delete with 403 and leaves the workspace as it was", () =>
