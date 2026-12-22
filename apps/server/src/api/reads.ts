@@ -19,18 +19,18 @@ import { beforeOf, defaultPageSize } from "./pages.ts";
 /** Handlers of the contract's `reads` group. */
 export const ReadsLive = HttpApiBuilder.group(PokusApi, "reads", (handlers) =>
   handlers
-    .handle("summary", ({ params }) =>
+    .handle("summary", ({ endpoint, params }) =>
       Effect.gen(function* () {
-        yield* authorizeOn("reads.summary", params.id);
+        yield* authorizeOn(endpoint, params.id);
         return yield* declaring(
           [],
           false,
         )(onWorkspace(params.id, { _tag: "summary" }, WorkspaceSummary));
       }),
     )
-    .handle("settled", ({ params, query }) =>
+    .handle("settled", ({ endpoint, params, query }) =>
       Effect.gen(function* () {
-        yield* authorizeOn("reads.settled", params.id);
+        yield* authorizeOn(endpoint, params.id);
         const timeout = Duration.toMillis(
           Option.getOrElse(query.timeout, () => defaultSettleTimeout),
         );
@@ -40,60 +40,60 @@ export const ReadsLive = HttpApiBuilder.group(PokusApi, "reads", (handlers) =>
         )(onWorkspace(params.id, { _tag: "settled", timeout }, WorkspaceSummary));
       }),
     )
-    .handle("node", ({ params }) =>
+    .handle("node", ({ endpoint, params }) =>
       Effect.gen(function* () {
-        yield* authorizeOn("reads.node", params.id);
+        yield* authorizeOn(endpoint, params.id);
         return yield* declaring(
           ["NotFound"],
           false,
         )(onWorkspace(params.id, { _tag: "node", node: params.node }, NodeDetail));
       }),
     )
-    .handle("runLog", ({ params }) =>
+    .handle("runLog", ({ endpoint, params }) =>
       Effect.gen(function* () {
-        yield* authorizeOn("reads.runLog", params.id);
+        yield* authorizeOn(endpoint, params.id);
         return yield* declaring(
           ["RunNotFound"],
           false,
         )(onWorkspace(params.id, { _tag: "run_log", run: params.run }, RunLogView));
       }),
     )
-    .handle("preview", ({ params }) =>
+    .handle("preview", ({ endpoint, params }) =>
       Effect.gen(function* () {
-        yield* authorizeOn("reads.preview", params.id);
+        yield* authorizeOn(endpoint, params.id);
         return yield* declaring(
           ["DatasetNotFound"],
           false,
         )(onWorkspace(params.id, { _tag: "preview", dataset: params.name }, DatasetPreview));
       }),
     )
-    .handle("chart", ({ params }) =>
+    .handle("chart", ({ endpoint, params }) =>
       Effect.gen(function* () {
-        yield* authorizeOn("reads.chart", params.id);
+        yield* authorizeOn(endpoint, params.id);
         return yield* declaring(
           ["NotFound"],
           false,
         )(onWorkspace(params.id, { _tag: "chart", node: params.node }, ChartResponse));
       }),
     )
-    .handle("artifact", ({ params }) =>
+    .handle("artifact", ({ endpoint, params }) =>
       Effect.gen(function* () {
-        yield* authorizeOn("reads.artifact", params.id);
+        yield* authorizeOn(endpoint, params.id);
         return yield* declaring(
           ["ArtifactNotFound"],
           false,
         )(onWorkspace(params.id, { _tag: "artifact", hash: params.hash }, ArtifactBytesJson));
       }),
     )
-    .handle("graph", ({ params }) =>
+    .handle("graph", ({ endpoint, params }) =>
       Effect.gen(function* () {
-        yield* authorizeOn("reads.graph", params.id);
+        yield* authorizeOn(endpoint, params.id);
         return yield* declaring([], false)(onWorkspace(params.id, { _tag: "graph" }, GraphView));
       }),
     )
-    .handle("history", ({ params, query }) =>
+    .handle("history", ({ endpoint, params, query }) =>
       Effect.gen(function* () {
-        yield* authorizeOn("reads.history", params.id);
+        yield* authorizeOn(endpoint, params.id);
         const before = yield* beforeOf(query.cursor);
         const page = yield* declaring(
           [],
@@ -118,9 +118,9 @@ export const ReadsLive = HttpApiBuilder.group(PokusApi, "reads", (handlers) =>
         };
       }),
     )
-    .handle("historyEvent", ({ params }) =>
+    .handle("historyEvent", ({ endpoint, params }) =>
       Effect.gen(function* () {
-        yield* authorizeOn("reads.historyEvent", params.id);
+        yield* authorizeOn(endpoint, params.id);
         return yield* declaring(
           ["EventNotFound"],
           false,

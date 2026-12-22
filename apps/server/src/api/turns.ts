@@ -7,16 +7,16 @@ import { authorizeOn, keyedWrite, onWorkspace, RequestKey } from "./handling.ts"
 /** Handlers of the contract's `turns` group. */
 export const TurnsLive = HttpApiBuilder.group(PokusApi, "turns", (handlers) =>
   handlers
-    .handle("start", ({ params }) =>
+    .handle("start", ({ endpoint, params }) =>
       Effect.gen(function* () {
-        yield* authorizeOn("turns.start", params.id);
+        yield* authorizeOn(endpoint, params.id);
         // No agent loop drives a turn yet: one started now would hold your edits forever.
         return yield* Effect.fail(new AgentUnavailable({ reason: "not_configured" }));
       }),
     )
-    .handle("stop", ({ params }) =>
+    .handle("stop", ({ endpoint, params }) =>
       Effect.gen(function* () {
-        yield* authorizeOn("turns.stop", params.id);
+        yield* authorizeOn(endpoint, params.id);
         return yield* keyedWrite(
           "TurnNotFound",
           "TurnAlreadyFinished",

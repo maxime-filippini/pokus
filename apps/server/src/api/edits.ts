@@ -23,9 +23,9 @@ const editRefused = [
 /** Handlers of the contract's `edits` group. */
 export const EditsLive = HttpApiBuilder.group(PokusApi, "edits", (handlers) =>
   handlers
-    .handle("command", ({ params, payload }) =>
+    .handle("command", ({ endpoint, params, payload }) =>
       Effect.gen(function* () {
-        const by = yield* authorizeOn("edits.command", params.id);
+        const by = yield* authorizeOn(endpoint, params.id);
         return yield* keyedWrite(...editRefused)(
           onWorkspace(
             params.id,
@@ -35,9 +35,9 @@ export const EditsLive = HttpApiBuilder.group(PokusApi, "edits", (handlers) =>
         );
       }),
     )
-    .handle("undo", ({ params, payload }) =>
+    .handle("undo", ({ endpoint, params, payload }) =>
       Effect.gen(function* () {
-        const by = yield* authorizeOn("edits.undo", params.id);
+        const by = yield* authorizeOn(endpoint, params.id);
         return yield* keyedWrite(
           "EditLocked",
           "NotUndoable",
@@ -51,9 +51,9 @@ export const EditsLive = HttpApiBuilder.group(PokusApi, "edits", (handlers) =>
         );
       }),
     )
-    .handle("redo", ({ params }) =>
+    .handle("redo", ({ endpoint, params }) =>
       Effect.gen(function* () {
-        const by = yield* authorizeOn("edits.redo", params.id);
+        const by = yield* authorizeOn(endpoint, params.id);
         return yield* keyedWrite(
           "EditLocked",
           "NothingToRedo",
@@ -61,9 +61,9 @@ export const EditsLive = HttpApiBuilder.group(PokusApi, "edits", (handlers) =>
         )(onWorkspace(params.id, { _tag: "redo", by, key: yield* RequestKey }, EditOutcomeSchema));
       }),
     )
-    .handle("revert", ({ params, payload }) =>
+    .handle("revert", ({ endpoint, params, payload }) =>
       Effect.gen(function* () {
-        const by = yield* authorizeOn("edits.revert", params.id);
+        const by = yield* authorizeOn(endpoint, params.id);
         return yield* keyedWrite(
           "EditLocked",
           "EventNotFound",
@@ -77,9 +77,9 @@ export const EditsLive = HttpApiBuilder.group(PokusApi, "edits", (handlers) =>
         );
       }),
     )
-    .handle("mode", ({ params, payload }) =>
+    .handle("mode", ({ endpoint, params, payload }) =>
       Effect.gen(function* () {
-        yield* authorizeOn("edits.mode", params.id);
+        yield* authorizeOn(endpoint, params.id);
         const mode = yield* keyedWrite("TurnInProgress")(
           onWorkspace(
             params.id,

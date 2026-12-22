@@ -7,9 +7,9 @@ import { authorizeOn, keyedWrite, onWorkspace, RequestKey } from "./handling.ts"
 /** Handlers of the contract's `runs` group. */
 export const RunsLive = HttpApiBuilder.group(PokusApi, "runs", (handlers) =>
   handlers
-    .handle("request", ({ params }) =>
+    .handle("request", ({ endpoint, params }) =>
       Effect.gen(function* () {
-        yield* authorizeOn("runs.request", params.id);
+        yield* authorizeOn(endpoint, params.id);
         const run = yield* keyedWrite(
           "NotFound",
           "InputsMissing",
@@ -23,9 +23,9 @@ export const RunsLive = HttpApiBuilder.group(PokusApi, "runs", (handlers) =>
         return { run };
       }),
     )
-    .handle("stop", ({ params }) =>
+    .handle("stop", ({ endpoint, params }) =>
       Effect.gen(function* () {
-        yield* authorizeOn("runs.stop", params.id);
+        yield* authorizeOn(endpoint, params.id);
         return yield* keyedWrite(
           "RunNotFound",
           "RunAlreadyFinished",

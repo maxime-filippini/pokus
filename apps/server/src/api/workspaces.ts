@@ -18,9 +18,9 @@ import { pageOf } from "./pages.ts";
 /** Handlers of the contract's `workspaces` group. */
 export const WorkspacesLive = HttpApiBuilder.group(PokusApi, "workspaces", (handlers) =>
   handlers
-    .handle("list", ({ query }) =>
+    .handle("list", ({ endpoint, query }) =>
       Effect.gen(function* () {
-        const principal = yield* authorize("workspaces.list");
+        const principal = yield* authorize(endpoint);
         const status = Option.getOrElse(query.status, () => "live" as const);
         const entries = yield* declaring(
           [],
@@ -38,9 +38,9 @@ export const WorkspacesLive = HttpApiBuilder.group(PokusApi, "workspaces", (hand
         return yield* pageOf(listed, (entry) => entry.id, query.cursor, query.limit);
       }),
     )
-    .handle("create", ({ payload }) =>
+    .handle("create", ({ endpoint, payload }) =>
       Effect.gen(function* () {
-        const principal = yield* authorize("workspaces.create");
+        const principal = yield* authorize(endpoint);
         // The agent's first turn does not exist yet, so a domain prompt cannot be honoured.
         if (Option.isSome(payload.prompt))
           return yield* Effect.fail(new AgentUnavailable({ reason: "not_configured" }));
@@ -67,9 +67,9 @@ export const WorkspacesLive = HttpApiBuilder.group(PokusApi, "workspaces", (hand
         return entry;
       }),
     )
-    .handle("rename", ({ params, payload }) =>
+    .handle("rename", ({ endpoint, params, payload }) =>
       Effect.gen(function* () {
-        yield* authorizeOn("workspaces.rename", params.id);
+        yield* authorizeOn(endpoint, params.id);
         const key = yield* RequestKey;
         return yield* keyedWrite(
           "TitleTaken",
@@ -83,9 +83,9 @@ export const WorkspacesLive = HttpApiBuilder.group(PokusApi, "workspaces", (hand
         );
       }),
     )
-    .handle("delete", ({ params, payload }) =>
+    .handle("delete", ({ endpoint, params, payload }) =>
       Effect.gen(function* () {
-        yield* authorizeOn("workspaces.delete", params.id);
+        yield* authorizeOn(endpoint, params.id);
         const key = yield* RequestKey;
         return yield* keyedWrite(
           "ConfirmationMismatch",
@@ -99,9 +99,9 @@ export const WorkspacesLive = HttpApiBuilder.group(PokusApi, "workspaces", (hand
         );
       }),
     )
-    .handle("restore", ({ params }) =>
+    .handle("restore", ({ endpoint, params }) =>
       Effect.gen(function* () {
-        const principal = yield* authorize("workspaces.restore");
+        const principal = yield* authorize(endpoint);
         yield* entryFor(principal, params.id);
         const key = yield* RequestKey;
         return yield* keyedWrite(
@@ -112,9 +112,9 @@ export const WorkspacesLive = HttpApiBuilder.group(PokusApi, "workspaces", (hand
         )(onRegistry({ _tag: "restore", workspace: params.id, key }, WorkspaceEntry));
       }),
     )
-    .handle("purge", ({ params }) =>
+    .handle("purge", ({ endpoint, params }) =>
       Effect.gen(function* () {
-        const principal = yield* authorize("workspaces.purge");
+        const principal = yield* authorize(endpoint);
         yield* entryFor(principal, params.id);
         yield* keyedWrite(
           "WorkspaceNotFound",
