@@ -1,4 +1,4 @@
-"""The golden files in ``python/contract``, which ``packages/domain`` decodes with its own schemas.
+"""The golden files in ``fixtures/contract``, which ``packages/contracts`` decodes too.
 
 Each case is a manifest, the script it names, and the report the worker gives for them. They are
 real runs in a chain: the later ones read the ``orders`` that the first one writes. After a change
@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 from worker_client import NODE_KEY, Worker, run_id, sha256
 
-CONTRACT = Path(__file__).parent.parent / "contract"
+CONTRACT = Path(__file__).parent / "fixtures" / "contract"
 KINDS = {
     "succeeded-datasets": "generator",
     "succeeded-chart": "chart",

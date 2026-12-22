@@ -2,8 +2,8 @@
 
 A manifest, a payload key, a report and a projection are the JSON forms (``Schema.toCodecJson``)
 of ``RunManifest``, ``PayloadKey``, ``RunReport`` and ``Projection`` in ``packages/domain``, whose
-maps are lists of pairs and whose sets are lists. ``python/contract`` holds examples that both
-sides are tested against.
+maps are lists of pairs and whose sets are lists. ``python/tests/fixtures/contract`` holds examples
+that both sides are tested against.
 """
 
 import hashlib

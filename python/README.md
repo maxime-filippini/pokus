@@ -62,7 +62,7 @@ Targets come after the run because an artifact's key is its hash, which nobody k
 
 A projection writes its columns as an uncompressed Arrow stream. One over 5 MB reports its size and offers nothing to store.
 
-`manifest`, `key` and the results are the JSON forms (`Schema.toCodecJson`) of the domain's schemas. [`contract/`](contract) holds golden examples that these tests produce and `packages/contracts` decodes. After an intended change, such as a polars upgrade, rewrite them with `uv run pytest tests/test_contract.py --update-contract` and review the difference.
+`manifest`, `key` and the results are the JSON forms (`Schema.toCodecJson`) of the domain's schemas. [`tests/fixtures/contract/`](tests/fixtures/contract) holds golden examples that these tests produce and `packages/contracts` decodes. After an intended change, such as a polars upgrade, rewrite them with `uv run pytest tests/test_contract.py --update-contract` and review the difference.
 
 ### Limits
 

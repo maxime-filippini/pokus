@@ -12,7 +12,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
     parser.addoption(
         "--update-contract",
         action="store_true",
-        help="rewrite the golden files in python/contract from what the worker does now",
+        help="rewrite the golden files in tests/fixtures/contract from what the worker does now",
     )
 
 

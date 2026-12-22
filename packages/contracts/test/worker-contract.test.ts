@@ -5,10 +5,11 @@ import { Schema } from "effect";
 import { PreviewTable } from "../src/index.ts";
 
 /**
- * The golden files the Python worker's own tests produce, in `python/contract`. They are data
- * that crosses a process boundary, not modules, so this reads them as files.
+ * The golden files the Python worker's own tests produce, in
+ * `python/tests/fixtures/contract`. They are data that crosses a process boundary, not modules, so
+ * this reads them as files.
  */
-const contract = new URL("../../../python/contract/", import.meta.url);
+const contract = new URL("../../../python/tests/fixtures/contract/", import.meta.url);
 const read = (file: string) => readFileSync(new URL(file, contract), "utf8");
 
 /** The files of this name, one per case, by path. */
