@@ -1,5 +1,6 @@
 # Runs `pnpm check` on every push: formatting, lint, types, unit, Python and the local
-# integration test. It holds no credentials and deploys nothing.
+# integration test. Then `pnpm e2e` runs the end-to-end scenarios on a local stage of
+# their own. It holds no credentials and deploys nothing.
 name: Check
 
 on:
@@ -37,3 +38,4 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: uv sync --directory python --locked
       - run: pnpm check
+      - run: pnpm e2e
