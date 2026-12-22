@@ -14,6 +14,7 @@ export const allowedImports: ReadonlyMap<string, readonly string[]> = new Map([
   ["packages/contracts", ["domain"]],
   ["apps/server", ["application", "contracts", "domain", "persistence"]],
   ["apps/web", ["contracts"]],
+  ["apps/cli", ["contracts"]],
   ["infra", ["server"]],
 ]);
 
