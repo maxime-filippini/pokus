@@ -20,10 +20,10 @@ Croatian for "experiment". A personal, agent-driven workbench for generating syn
 - **Data is always produced by a script,** even when the agent writes the rows itself.
 - **Helper library (`pokus`, imported as `pk`):**
   - Polars only.
-  - `pk.rng()` returns a numpy `Generator` seeded from the workspace `seed` plus the node's name.
+  - `pk.rng()` returns a numpy `Generator` seeded from the workspace `seed` plus the node's key, so a rename keeps its data.
   - Distribution params give frozen `scipy.stats` objects.
   - `categorical_weights` gives `.sample(n, rng)`.
-  - `pk.chart` fails above 5 MB with "aggregate or sample first".
+  - `pk.chart(option, data={"dataset": [columns]})` names the columns a chart shows. Its option holds no rows and is capped at 256 KiB. A chart's projected columns are capped at 5 MB together.
 - **Rendering is the frontend's job:** Python produces the ECharts option as data, and the browser renders it. Export to PNG, SVG and standalone HTML.
 - **Params are workspace-wide and typed:**
 

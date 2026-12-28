@@ -1,0 +1,32 @@
+{
+  "_tag": "succeeded",
+  "reads": {
+    "datasets": [
+      "orders"
+    ],
+    "params": [
+      "label"
+    ],
+    "lib": []
+  },
+  "output": {
+    "_tag": "chart",
+    "option": {
+      "hash": "6b026744624cd263ae50cd4112b58e50ded331772dd3015e11ebc8b2891cfbd4",
+      "size": 162
+    },
+    "data": [
+      [
+        "orders",
+        [
+          "cents",
+          "region"
+        ]
+      ]
+    ]
+  },
+  "log": {
+    "tail": "",
+    "truncated": false
+  }
+}

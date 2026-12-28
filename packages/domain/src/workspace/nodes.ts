@@ -175,7 +175,8 @@ export const resetLimits = (node: Node): Node => ({ ...node, limits: Option.none
 
 /**
  * The script a new node starts with when no agent writes it: one `pk.read` per declared
- * dataset, in name order, and the output call its kind needs.
+ * dataset, in name order, and the output call its kind needs. A chart shows its first dataset
+ * by reference: `pk.read` gives it columns, and its option names the dataset by id.
  */
 export const starterSource = (
   kind: NodeKind,
@@ -184,7 +185,9 @@ export const starterSource = (
 ): string => {
   const sorted = Array.sort([...inputs], Order.String);
   const reads = sorted.map((dataset) => `${pythonVariable(dataset)} = pk.read("${dataset}")`);
-  const first = Option.getOrElse(Option.map(Array.head(sorted), pythonVariable), () => "None");
+  const head = Array.head(sorted);
+  const first = Option.getOrElse(Option.map(head, pythonVariable), () => "None");
+  const named = Option.getOrElse(head, () => "");
   const lines = Match.value(kind).pipe(
     Match.when("generator", () => [
       "import polars as pl",
@@ -210,12 +213,12 @@ export const starterSource = (
       ...reads,
       "",
       "option = {",
-      `    "dataset": {"source": ${first}.to_dicts()},`,
+      `    "dataset": {"id": "${named}"},`,
       '    "xAxis": {"type": "category"},',
       '    "yAxis": {},',
       '    "series": [{"type": "bar"}],',
       "}",
-      "pk.chart(option)",
+      `pk.chart(option, data={"${named}": ${first}.columns})`,
     ]),
     Match.exhaustive,
   );
