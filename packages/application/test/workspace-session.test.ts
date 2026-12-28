@@ -12,8 +12,8 @@ import {
   type Workspace,
 } from "@pokus/domain";
 import { Duration, Effect, Fiber, Option, Result, Schema } from "effect";
-import { fakeSource, memoryStorage, type EditOutcome } from "../src/index.ts";
-import { newWorkspace, open, seed, you, type Opened } from "./support.ts";
+import { fakeSource, isSettled, memoryStorage, type EditOutcome } from "../src/index.ts";
+import { newWorkspace, open, runTime, seed, you, type Opened } from "./support.ts";
 
 const dataset = Schema.decodeUnknownSync(DatasetName);
 const nodeName = Schema.decodeUnknownSync(NodeName);
@@ -252,6 +252,22 @@ describe("WorkspaceSession", () => {
       }),
       nodeKey,
     );
+
+  it.effect("projects a dataset for as long as the script that wrote it ran", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const opened = yield* newWorkspace();
+        const sales = { writes: [{ dataset: "sales", columns: ["region"] }], delay: 10 } as const;
+        yield* opened.session.edit(you, node("sales", "generator", fakeSource(sales)));
+        yield* opened.advance("10 millis");
+        yield* salesChart(opened, ["region"]);
+        yield* opened.advance(runTime);
+        expect((yield* opened.session.pending).projections).toBe(1);
+        yield* opened.advance("10 millis");
+        expect(isSettled(yield* opened.session.pending)).toBe(true);
+      }),
+    ),
+  );
 
   it.effect("projects the payloads a chart shows", () =>
     Effect.scoped(

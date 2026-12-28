@@ -134,4 +134,6 @@ pnpm check
 
 `pnpm dev` builds the web app and serves it with the server's routes from a local Alchemy Worker. It never reaches Cloudflare. `pnpm dev:web` serves the web app alone, with hot reload.
 
+`pnpm exec pokus` drives a running pokus from the command line, and `pnpm e2e` runs the end-to-end scenarios on a local stage of their own. [Driving pokus without a browser](docs/headless.md) covers both.
+
 Two scripts print what happens as it happens, on in-memory storage and with the fake runner. `node scripts/explore/workspace.ts` follows edits, runs, undo and replay inside one workspace. `node scripts/explore/http.ts` follows a request from the typed client to the stored row.

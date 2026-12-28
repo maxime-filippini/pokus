@@ -134,6 +134,21 @@ importers:
         specifier: 'catalog:'
         version: 8.4.4(@types/node@24.19.5)(yaml@2.9.1)
 
+  e2e:
+    dependencies:
+      '@effect/platform-node':
+        specifier: 'catalog:'
+        version: 4.2.1(effect@4.2.1)(redis@6.4.0)
+      '@pokus/cli':
+        specifier: workspace:*
+        version: link:../apps/cli
+      '@pokus/contracts':
+        specifier: workspace:*
+        version: link:../packages/contracts
+      effect:
+        specifier: 'catalog:'
+        version: 4.2.1
+
   infra:
     dependencies:
       '@alchemy.run/cloudflare':

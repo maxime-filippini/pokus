@@ -1,0 +1,11 @@
+{
+  "name": "@pokus/e2e",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@effect/platform-node": "catalog:",
+    "@pokus/cli": "workspace:*",
+    "@pokus/contracts": "workspace:*",
+    "effect": "catalog:"
+  }
+}

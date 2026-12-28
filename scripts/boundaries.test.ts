@@ -89,6 +89,22 @@ describe("dependency direction", () => {
     ]);
   });
 
+  it("keeps the end-to-end suite a client: no server internals", () => {
+    const suite = workspace(
+      "e2e",
+      ["@pokus/cli", "@pokus/contracts", "@pokus/server", "@pokus/infra"],
+      [
+        ["src/suite.ts", 'import { connect } from "@pokus/cli";\nimport "@pokus/contracts";'],
+        ["scenarios/build.e2e.ts", 'import { routes } from "@pokus/server";'],
+      ],
+    );
+    expect(findBoundaryViolations([suite])).toEqual([
+      "e2e/package.json: may not depend on @pokus/server",
+      "e2e/package.json: may not depend on @pokus/infra",
+      "e2e/scenarios/build.e2e.ts: @pokus/server crosses a forbidden edge",
+    ]);
+  });
+
   it("keeps Alchemy and Cloudflare inside infra", () => {
     const server = workspace(
       "apps/server",
