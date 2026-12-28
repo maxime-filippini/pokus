@@ -74,15 +74,18 @@ describe("dependency direction", () => {
     ]);
   });
 
-  it("keeps the web app to public contracts", () => {
-    const web = workspace(
-      "apps/web",
-      ["@pokus/server"],
-      [["src/App.ts", 'import { routes } from "@pokus/server";']],
+  it.each(["apps/web", "apps/cli"])("keeps %s to public contracts", (dir) => {
+    const client = workspace(
+      dir,
+      ["@pokus/server", "@pokus/contracts"],
+      [
+        ["src/App.ts", 'import { routes } from "@pokus/server";'],
+        ["src/client.ts", 'import { pokusClient } from "@pokus/contracts";'],
+      ],
     );
-    expect(findBoundaryViolations([web])).toEqual([
-      "apps/web/package.json: may not depend on @pokus/server",
-      "apps/web/src/App.ts: @pokus/server crosses a forbidden edge",
+    expect(findBoundaryViolations([client])).toEqual([
+      `${dir}/package.json: may not depend on @pokus/server`,
+      `${dir}/src/App.ts: @pokus/server crosses a forbidden edge`,
     ]);
   });
 

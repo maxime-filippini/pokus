@@ -1,0 +1,16 @@
+{
+  "name": "@pokus/cli",
+  "private": true,
+  "bin": {
+    "pokus": "./src/main.ts"
+  },
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@effect/platform-node": "catalog:",
+    "@pokus/contracts": "workspace:*",
+    "effect": "catalog:"
+  }
+}

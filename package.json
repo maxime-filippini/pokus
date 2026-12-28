@@ -21,6 +21,7 @@
   "devDependencies": {
     "@effect/platform-node-shared": "catalog:",
     "@effect/vitest": "catalog:",
+    "@pokus/cli": "workspace:*",
     "@types/node": "catalog:",
     "anankai": "github:maxime-filippini/anankai#bd6d4e66520ffb07bc8971ba9d7e1b35e5c26358",
     "happy-dom": "catalog:",

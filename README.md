@@ -124,6 +124,8 @@ Croatian for "experiment". A personal, agent-driven workbench for generating syn
 
 Use Node.js 24, pnpm 11.23.0 and uv. See [AGENTS.md](AGENTS.md) for the layout and the rules agents follow.
 
+Run `pnpm exec pokus --help` for CLI commands. The [CLI access guide](docs/cli-access.md) covers local access and credentials for a deployed stage.
+
 ```sh
 pnpm install --frozen-lockfile
 uv sync --directory python --locked

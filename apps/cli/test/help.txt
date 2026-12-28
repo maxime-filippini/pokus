@@ -1,0 +1,430 @@
+$ pokus --help
+
+DESCRIPTION
+  Drive pokus from the command line, through the API the web app uses.
+
+  Results are JSON on stdout, and errors JSON on stderr. Only a command line it cannot read
+  is answered in plain text.
+
+  Exit codes: 0 done, 2 bad arguments or settings, 3 refused by the API,
+  4 not settled in time, 5 no usable answer.
+
+  Environment:
+    POKUS_URL                      where pokus is, http://localhost:1337 by default
+    POKUS_ACCESS_CLIENT_ID         the stage's Access service token,
+    POKUS_ACCESS_CLIENT_SECRET     for deployed stages only
+    POKUS_ACCESS_CREDENTIALS_FILE  or a file holding it, readable only by you:
+                                   {"clientId": "…", "clientSecret": "…"}
+
+USAGE
+  pokus <subcommand> [flags]
+
+GLOBAL FLAGS
+  --help, -h                                          Show help information
+  --completions <bash|zsh|fish|powershell|sh|pwsh>    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)
+  --format choice                                     json, one line exactly as the API sends it, or human, an indented outline (choices: json, human)
+
+SUBCOMMANDS
+  workspaces    List, create, rename, delete and restore workspaces
+  cmd           Edit a workspace with any CommandRequest: nodes, params, lib modules and packages
+  undo          Undo the latest change, or one named change
+  redo          Redo what was undone last
+  revert        Put everything back to how it was just after a history event
+  run           Run a node now. Follow it with `settle`, then `node`
+  stop          Stop a run in flight
+  settle        Wait until nothing is left to run, then show the workspace. Exits with 4 when time runs out
+  show          Show a workspace's nodes, params and runs in flight
+  node          Show a node's code, freshness, datasets and latest runs
+  history       List a workspace's changes, newest first
+  log           Show the end of a finished run's log
+  preview       Show a dataset's columns and first rows
+  chart         Show what a chart is drawn from: its option and data, by hash
+
+
+$ pokus workspaces --help
+
+DESCRIPTION
+  List, create, rename, delete and restore workspaces
+
+USAGE
+  pokus workspaces <subcommand> [flags]
+
+GLOBAL FLAGS
+  --help, -h                                          Show help information
+  --completions <bash|zsh|fish|powershell|sh|pwsh>    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)
+  --format choice                                     json, one line exactly as the API sends it, or human, an indented outline (choices: json, human)
+
+SUBCOMMANDS
+  list       List workspaces, newest first
+  create     Create an empty workspace, in Manual mode
+  rename     Change a workspace's title
+  delete     Delete a workspace. It can be restored for 7 days
+  restore    Bring back a workspace deleted less than 7 days ago
+
+
+$ pokus workspaces list --help
+
+DESCRIPTION
+  List workspaces, newest first
+
+USAGE
+  pokus workspaces list [flags]
+
+FLAGS
+  --status choice    Live workspaces, or deleted ones that can still be restored (choices: live, deleted)
+  --limit integer    How many to list, at most 100. The server's default is 50
+  --cursor string    Continue after the page that gave this in `next`
+
+GLOBAL FLAGS
+  --help, -h                                          Show help information
+  --completions <bash|zsh|fish|powershell|sh|pwsh>    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)
+  --format choice                                     json, one line exactly as the API sends it, or human, an indented outline (choices: json, human)
+
+
+$ pokus workspaces create --help
+
+DESCRIPTION
+  Create an empty workspace, in Manual mode
+
+USAGE
+  pokus workspaces create [flags] <title>
+
+ARGUMENTS
+  title string    A title no other live workspace has, at most 80 characters
+
+FLAGS
+  --seed integer              The workspace's random seed. The server picks one by default
+  --idempotency-key string    Repeat an earlier write under its key, so that it happens at most once
+
+GLOBAL FLAGS
+  --help, -h                                          Show help information
+  --completions <bash|zsh|fish|powershell|sh|pwsh>    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)
+  --format choice                                     json, one line exactly as the API sends it, or human, an indented outline (choices: json, human)
+
+
+$ pokus workspaces rename --help
+
+DESCRIPTION
+  Change a workspace's title
+
+USAGE
+  pokus workspaces rename [flags] <workspace> <title>
+
+ARGUMENTS
+  workspace string    The workspace's id, w_…
+  title string        A title no other live workspace has, at most 80 characters
+
+FLAGS
+  --idempotency-key string    Repeat an earlier write under its key, so that it happens at most once
+
+GLOBAL FLAGS
+  --help, -h                                          Show help information
+  --completions <bash|zsh|fish|powershell|sh|pwsh>    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)
+  --format choice                                     json, one line exactly as the API sends it, or human, an indented outline (choices: json, human)
+
+
+$ pokus workspaces delete --help
+
+DESCRIPTION
+  Delete a workspace. It can be restored for 7 days
+
+USAGE
+  pokus workspaces delete [flags] <workspace>
+
+ARGUMENTS
+  workspace string    The workspace's id, w_…
+
+FLAGS
+  --confirm string            The workspace's title, typed back exactly
+  --idempotency-key string    Repeat an earlier write under its key, so that it happens at most once
+
+GLOBAL FLAGS
+  --help, -h                                          Show help information
+  --completions <bash|zsh|fish|powershell|sh|pwsh>    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)
+  --format choice                                     json, one line exactly as the API sends it, or human, an indented outline (choices: json, human)
+
+
+$ pokus workspaces restore --help
+
+DESCRIPTION
+  Bring back a workspace deleted less than 7 days ago
+
+USAGE
+  pokus workspaces restore [flags] <workspace>
+
+ARGUMENTS
+  workspace string    The workspace's id, w_…
+
+FLAGS
+  --idempotency-key string    Repeat an earlier write under its key, so that it happens at most once
+
+GLOBAL FLAGS
+  --help, -h                                          Show help information
+  --completions <bash|zsh|fish|powershell|sh|pwsh>    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)
+  --format choice                                     json, one line exactly as the API sends it, or human, an indented outline (choices: json, human)
+
+
+$ pokus cmd --help
+
+DESCRIPTION
+  Edit a workspace with any CommandRequest: nodes, params, lib modules and packages
+
+USAGE
+  pokus cmd [flags] <workspace> <command>
+
+ARGUMENTS
+  workspace string    The workspace's id, w_…
+  command string      The command as JSON, or @ and the path of a file holding it
+
+FLAGS
+  --idempotency-key string    Repeat an earlier write under its key, so that it happens at most once
+
+GLOBAL FLAGS
+  --help, -h                                          Show help information
+  --completions <bash|zsh|fish|powershell|sh|pwsh>    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)
+  --format choice                                     json, one line exactly as the API sends it, or human, an indented outline (choices: json, human)
+
+EXAMPLES
+  # Create a param
+  pokus cmd w_… '{"_tag":"create_param","name":"n_rows","setting":{"_tag":"int","min":1,"max":1000,"step":1,"value":100}}'
+
+  # Send a command written in a file
+  pokus cmd w_… @node.json
+
+
+$ pokus undo --help
+
+DESCRIPTION
+  Undo the latest change, or one named change
+
+USAGE
+  pokus undo [flags] <workspace>
+
+ARGUMENTS
+  workspace string    The workspace's id, w_…
+
+FLAGS
+  --event integer             Undo this history event instead of the latest change
+  --turn string               Undo everything this agent turn did instead
+  --idempotency-key string    Repeat an earlier write under its key, so that it happens at most once
+
+GLOBAL FLAGS
+  --help, -h                                          Show help information
+  --completions <bash|zsh|fish|powershell|sh|pwsh>    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)
+  --format choice                                     json, one line exactly as the API sends it, or human, an indented outline (choices: json, human)
+
+
+$ pokus redo --help
+
+DESCRIPTION
+  Redo what was undone last
+
+USAGE
+  pokus redo [flags] <workspace>
+
+ARGUMENTS
+  workspace string    The workspace's id, w_…
+
+FLAGS
+  --idempotency-key string    Repeat an earlier write under its key, so that it happens at most once
+
+GLOBAL FLAGS
+  --help, -h                                          Show help information
+  --completions <bash|zsh|fish|powershell|sh|pwsh>    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)
+  --format choice                                     json, one line exactly as the API sends it, or human, an indented outline (choices: json, human)
+
+
+$ pokus revert --help
+
+DESCRIPTION
+  Put everything back to how it was just after a history event
+
+USAGE
+  pokus revert [flags] <workspace> <seq>
+
+ARGUMENTS
+  workspace string    The workspace's id, w_…
+  seq integer         The history event to go back to
+
+FLAGS
+  --idempotency-key string    Repeat an earlier write under its key, so that it happens at most once
+
+GLOBAL FLAGS
+  --help, -h                                          Show help information
+  --completions <bash|zsh|fish|powershell|sh|pwsh>    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)
+  --format choice                                     json, one line exactly as the API sends it, or human, an indented outline (choices: json, human)
+
+
+$ pokus run --help
+
+DESCRIPTION
+  Run a node now. Follow it with `settle`, then `node`
+
+USAGE
+  pokus run [flags] <workspace> <node>
+
+ARGUMENTS
+  workspace string    The workspace's id, w_…
+  node string         The node's key, n_…, as `show` lists it
+
+FLAGS
+  --idempotency-key string    Repeat an earlier write under its key, so that it happens at most once
+
+GLOBAL FLAGS
+  --help, -h                                          Show help information
+  --completions <bash|zsh|fish|powershell|sh|pwsh>    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)
+  --format choice                                     json, one line exactly as the API sends it, or human, an indented outline (choices: json, human)
+
+
+$ pokus stop --help
+
+DESCRIPTION
+  Stop a run in flight
+
+USAGE
+  pokus stop [flags] <workspace> <run>
+
+ARGUMENTS
+  workspace string    The workspace's id, w_…
+  run string          The run's id, r_…
+
+FLAGS
+  --idempotency-key string    Repeat an earlier write under its key, so that it happens at most once
+
+GLOBAL FLAGS
+  --help, -h                                          Show help information
+  --completions <bash|zsh|fish|powershell|sh|pwsh>    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)
+  --format choice                                     json, one line exactly as the API sends it, or human, an indented outline (choices: json, human)
+
+
+$ pokus settle --help
+
+DESCRIPTION
+  Wait until nothing is left to run, then show the workspace. Exits with 4 when time runs out
+
+USAGE
+  pokus settle [flags] <workspace>
+
+ARGUMENTS
+  workspace string    The workspace's id, w_…
+
+FLAGS
+  --timeout string    How long to wait, such as 500ms or 20s, at most 30s. 10s by default
+
+GLOBAL FLAGS
+  --help, -h                                          Show help information
+  --completions <bash|zsh|fish|powershell|sh|pwsh>    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)
+  --format choice                                     json, one line exactly as the API sends it, or human, an indented outline (choices: json, human)
+
+
+$ pokus show --help
+
+DESCRIPTION
+  Show a workspace's nodes, params and runs in flight
+
+USAGE
+  pokus show [flags] <workspace>
+
+ARGUMENTS
+  workspace string    The workspace's id, w_…
+
+GLOBAL FLAGS
+  --help, -h                                          Show help information
+  --completions <bash|zsh|fish|powershell|sh|pwsh>    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)
+  --format choice                                     json, one line exactly as the API sends it, or human, an indented outline (choices: json, human)
+
+
+$ pokus node --help
+
+DESCRIPTION
+  Show a node's code, freshness, datasets and latest runs
+
+USAGE
+  pokus node [flags] <workspace> <node>
+
+ARGUMENTS
+  workspace string    The workspace's id, w_…
+  node string         The node's key, n_…, as `show` lists it
+
+GLOBAL FLAGS
+  --help, -h                                          Show help information
+  --completions <bash|zsh|fish|powershell|sh|pwsh>    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)
+  --format choice                                     json, one line exactly as the API sends it, or human, an indented outline (choices: json, human)
+
+
+$ pokus history --help
+
+DESCRIPTION
+  List a workspace's changes, newest first
+
+USAGE
+  pokus history [flags] <workspace>
+
+ARGUMENTS
+  workspace string    The workspace's id, w_…
+
+FLAGS
+  --node string      Only changes to this node
+  --actor choice     Only changes made directly, or only by the agent (choices: user, agent)
+  --turn string      Only changes made in this agent turn
+  --limit integer    How many to list, at most 100. The server's default is 50
+  --cursor string    Continue after the page that gave this in `next`
+
+GLOBAL FLAGS
+  --help, -h                                          Show help information
+  --completions <bash|zsh|fish|powershell|sh|pwsh>    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)
+  --format choice                                     json, one line exactly as the API sends it, or human, an indented outline (choices: json, human)
+
+
+$ pokus log --help
+
+DESCRIPTION
+  Show the end of a finished run's log
+
+USAGE
+  pokus log [flags] <workspace> <run>
+
+ARGUMENTS
+  workspace string    The workspace's id, w_…
+  run string          The run's id, r_…
+
+GLOBAL FLAGS
+  --help, -h                                          Show help information
+  --completions <bash|zsh|fish|powershell|sh|pwsh>    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)
+  --format choice                                     json, one line exactly as the API sends it, or human, an indented outline (choices: json, human)
+
+
+$ pokus preview --help
+
+DESCRIPTION
+  Show a dataset's columns and first rows
+
+USAGE
+  pokus preview [flags] <workspace> <dataset>
+
+ARGUMENTS
+  workspace string    The workspace's id, w_…
+  dataset string      The dataset's name
+
+GLOBAL FLAGS
+  --help, -h                                          Show help information
+  --completions <bash|zsh|fish|powershell|sh|pwsh>    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)
+  --format choice                                     json, one line exactly as the API sends it, or human, an indented outline (choices: json, human)
+
+
+$ pokus chart --help
+
+DESCRIPTION
+  Show what a chart is drawn from: its option and data, by hash
+
+USAGE
+  pokus chart [flags] <workspace> <node>
+
+ARGUMENTS
+  workspace string    The workspace's id, w_…
+  node string         The node's key, n_…, as `show` lists it
+
+GLOBAL FLAGS
+  --help, -h                                          Show help information
+  --completions <bash|zsh|fish|powershell|sh|pwsh>    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)
+  --format choice                                     json, one line exactly as the API sends it, or human, an indented outline (choices: json, human)
