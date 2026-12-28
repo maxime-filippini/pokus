@@ -4,7 +4,14 @@ version = "0.0.0"
 description = "Helper library that pokus nodes import as `pk`."
 readme = "README.md"
 requires-python = ">=3.14"
-dependencies = []
+dependencies = [
+    "numpy==2.5.5",
+    "polars==2.2.0",
+    "scipy==1.18.1",
+]
+
+[project.scripts]
+pokus-worker = "pokus.worker.server:main"
 
 [dependency-groups]
 dev = ["pytest==9.2.0", "ruff==0.17.8", "ty==1.5.0"]

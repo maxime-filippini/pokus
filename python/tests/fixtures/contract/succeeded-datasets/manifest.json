@@ -1,0 +1,86 @@
+{
+  "code": {
+    "revision": 1,
+    "hash": "ff1fe6826e23e34ff83676f591dbe291895fe26f16516e659c0573bcb791ce4c"
+  },
+  "environment": {
+    "lockfile": "c0dec0dec0dec0dec0dec0dec0dec0dec0dec0dec0dec0dec0dec0dec0dec0de",
+    "runtime": "python-3.14-1"
+  },
+  "limits": {
+    "timeout": {
+      "_tag": "Millis",
+      "value": 30000
+    },
+    "memory": 2147483648,
+    "datasetSize": 500000000
+  },
+  "datasets": [],
+  "params": [
+    [
+      "seed",
+      20261222
+    ],
+    [
+      "label",
+      "Synthetic shop"
+    ],
+    [
+      "n_orders",
+      50
+    ],
+    [
+      "growth",
+      1.5
+    ],
+    [
+      "express",
+      true
+    ],
+    [
+      "cutoff",
+      "2026-06-30"
+    ],
+    [
+      "period",
+      {
+        "start": "2026-01-01",
+        "end": "2026-12-31"
+      }
+    ],
+    [
+      "demand",
+      {
+        "_tag": "poisson",
+        "mean": 4
+      }
+    ],
+    [
+      "regions",
+      [
+        {
+          "label": "north",
+          "weight": 3
+        },
+        {
+          "label": "south",
+          "weight": 1
+        },
+        {
+          "label": "côte d'est",
+          "weight": 0.5
+        }
+      ]
+    ]
+  ],
+  "lib": [
+    [
+      "stats.rounding",
+      "e3632f266411151ee4465895098d04846966714947731f12103907ae4ae87ae9"
+    ],
+    [
+      "unused",
+      "6502f2b96dc2c003e04d83083dfbd7b1933bbeb8dbee7a9a8b9e36a7ef728616"
+    ]
+  ]
+}

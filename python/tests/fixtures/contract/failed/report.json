@@ -1,0 +1,16 @@
+{
+  "_tag": "failed",
+  "reads": {
+    "datasets": [
+      "orders",
+      "regions"
+    ],
+    "params": [],
+    "lib": []
+  },
+  "message": "read dataset `regions`, which is not a declared input",
+  "log": {
+    "tail": "Traceback (most recent call last):\n  File \"node.py\", line 4, in <module>\n    regions = pk.read(\"regions\")\npokus.NodeError: read dataset `regions`, which is not a declared input\n",
+    "truncated": false
+  }
+}

@@ -1,0 +1,45 @@
+{
+  "_tag": "succeeded",
+  "reads": {
+    "datasets": [],
+    "params": [
+      "cutoff",
+      "demand",
+      "label",
+      "n_orders",
+      "period",
+      "regions",
+      "seed"
+    ],
+    "lib": [
+      "stats.rounding"
+    ]
+  },
+  "output": {
+    "_tag": "datasets",
+    "written": [
+      [
+        "orders",
+        {
+          "hash": "536b5db548a94044c6c75fb6c54606a2c50fd5e816ff1df97bd8043fb280a07f",
+          "size": 2283,
+          "rows": 50,
+          "preview": "8a4e8b31de7051783a30340f8fc2593b1188b2a7f3f33986fa8e8e0931c81465"
+        }
+      ],
+      [
+        "regions",
+        {
+          "hash": "ddfba3f8b3ea8d6f5adb3a0e626f676ab0f10de620a62e529cb629b2d124edd9",
+          "size": 618,
+          "rows": 3,
+          "preview": "19d486194c3ee747db204f86bd8e572c6c176774c972800ba643369d47fb2d53"
+        }
+      ]
+    ]
+  },
+  "log": {
+    "tail": "Synthetic shop: 50 orders, demand of 4\n",
+    "truncated": false
+  }
+}

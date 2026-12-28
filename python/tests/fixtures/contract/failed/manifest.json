@@ -1,0 +1,31 @@
+{
+  "code": {
+    "revision": 1,
+    "hash": "4cee3e0890c9f43356e7cd7280a3ba34a015828ea790807f8f883ee84cb42309"
+  },
+  "environment": {
+    "lockfile": "c0dec0dec0dec0dec0dec0dec0dec0dec0dec0dec0dec0dec0dec0dec0dec0de",
+    "runtime": "python-3.14-1"
+  },
+  "limits": {
+    "timeout": {
+      "_tag": "Millis",
+      "value": 30000
+    },
+    "memory": 2147483648,
+    "datasetSize": 500000000
+  },
+  "datasets": [
+    [
+      "orders",
+      "536b5db548a94044c6c75fb6c54606a2c50fd5e816ff1df97bd8043fb280a07f"
+    ]
+  ],
+  "params": [
+    [
+      "seed",
+      20261222
+    ]
+  ],
+  "lib": []
+}
